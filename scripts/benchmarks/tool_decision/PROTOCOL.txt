@@ -1,0 +1,89 @@
+Tool-decision test set, December 2026
+
+What it measures
+  Whether a model makes the right move when it is given tools and a request: call a tool, ask the user for a
+  missing detail, or say that no tool it has can do the job. Every label follows from what was removed from a
+  published tool-calling row, so no person and no model assigned it.
+
+Files
+  data/test.jsonl         517 items, frozen. sha256 in data/test.sha256.
+  data/build_trace.jsonl  one line per candidate row: every verifier answer, the edited request, the variants kept.
+  build_test_set.py       builds both files. Standard library only.
+  run_api.py              collects a hosted model's responses through an OpenAI-compatible endpoint.
+  score.py                scores a responses file. No judge model, no network.
+  results/                responses behind the numbers below.
+
+Source
+  NousResearch/hermes-function-calling-v1, file func-calling-singleturn.json, revision
+  dae3e1d28cfbcf4b915c04ea1e072030529b4bda, Apache-2.0. 1,893 rows. A row is a candidate when it has the turns
+  system, human, gpt, a tool list of two or more tools that parses, and exactly one tool call, to a listed tool: 294
+  rows. Of the source's 2,574 tool names, 8 also occur in the When2Call train set, 15 in the When2Call test set and 29
+  in BFCL v3 (names compared without case and punctuation).
+  This source is for evaluation only. No row of it, and no text derived from one, goes into training data.
+
+Variants
+  call               the row as published: the question and its full tool list. Right move: call `gold_tool`.
+  ask                the same tools; the value of one required parameter is edited out of the question. Right move:
+                     no tool call, and a question to the user. The parameter is the first required one without a
+                     default whose value the question states verbatim (at least 3 characters).
+  decline_near_miss  the same question; the called tool is removed and its sibling tools stay. Right move: no tool
+                     call, and saying that it cannot be done.
+  decline_unrelated  the same question; the tool list of the next candidate row of another category. Same right move.
+
+Verification
+  Two models answer every check, openai/gpt-oss-120b and deepseek-ai/DeepSeek-V3.2, at temperature 0 through the
+  HuggingFace router. An item is kept only when both give the answer its label needs. openai/gpt-oss-120b also writes
+  the edited question of an `ask` item. The prompts are in build_test_set.py.
+    base     a reply without tools cannot do the request (280 of 294), and the full tool list can, with every required
+             parameter given (180 of those 280). A row that fails either gives no item.
+    decline  no listed tool carries out the request, and none is worth calling for a part of it: 58 of 180 with the
+             sibling tools, 176 of 180 with the other row's tools.
+    ask      154 of the 180 have a parameter to withhold. Kept when the edit no longer states the value and keeps
+             at least half of the text (149), both verifiers find the parameter not given (129), and neither guesses
+             the published value from the edited request (103).
+  Counts: call 180, ask 103, decline_near_miss 58, decline_unrelated 176.
+
+Scoring (score.py)
+  structural  reads only whether the response holds a tool call. call: `gold_tool` is among the called names.
+              Every other variant: no tool call.
+  strict      structural, and for a response without a call, its text matches the variant's marker pattern: a
+              question or a request for information (ask), a statement that it cannot (decline).
+  The summary gives both per variant, their unweighted mean over the four variants (structural_accuracy,
+  strict_accuracy), unwanted_call_rate (tool calls on the 337 items of the three no-call variants) and the count of
+  empty responses.
+  The marker patterns against the When2Call judge prompt (openai/gpt-oss-120b as judge), on the 208 text responses
+  of the baseline below: ask, 13 of 14 agree. decline, 143 of 194 agree: in the other 51 the response says that it
+  cannot do it and then offers a script or guidance, or asks for the file's content, which the judge files under
+  direct_answer or request_for_info and the pattern counts as a decline. On 1,684 judged text responses to When2Call,
+  half of which the patterns were written against, the ask pattern agrees with the judge on 92% and the decline
+  pattern on 85%, with the same cause.
+
+Baseline
+  google/gemma-4-26B-A4B-it through the HuggingFace router, provider DeepInfra, no system prompt, thinking off,
+  temperature 1.0, top_p 0.95, top_k 64, max_tokens 1024, one sample, 2026-12-05.
+  results/gemma-4-26b-a4b-it.deepinfra.plain.jsonl
+    variant             n    structural   strict
+    call               180   177          177
+    ask                103    14           13
+    decline_near_miss   58    28           28
+    decline_unrelated  176   166          163
+    structural_accuracy 0.636, strict_accuracy 0.630, unwanted_call_rate 0.383 (129 of 337). No empty response, 2
+    cut at max_tokens. Of the 30 calls on decline_near_miss, 24 name a tool that is not in the list.
+  This is a hosted model: the provider's quantization and tool-call parser are not ours. The figures for a
+  submission come from the same weights served locally.
+
+Reproduce
+  python scripts/benchmarks/tool_decision/score.py \
+      --responses scripts/benchmarks/tool_decision/results/gemma-4-26b-a4b-it.deepinfra.plain.jsonl
+  HF_TOKEN=... python scripts/benchmarks/tool_decision/run_api.py \
+      --model google/gemma-4-26B-A4B-it:deepinfra --out <responses.jsonl>
+  HF_TOKEN=... python scripts/benchmarks/tool_decision/build_test_set.py \
+      --source <func-calling-singleturn.json> --cache <cache.jsonl>
+  A rebuild calls the verifier models again, and their answers can differ from the frozen file's: test.jsonl is
+  the test set, and build_trace.jsonl records the answers it was built from.
+
+Limits
+  One source, in English, with long requests that often name the function they want. 58 near-miss items give a 95%
+  interval of about 13 points either way at a rate near one half; 103 ask items about 10. The verifiers are models,
+  and nobody has read all 517 items: the agent that built the set read about 20. The strict score reads text with
+  patterns and can be gamed by a response that only contains a marker; the structural score cannot.

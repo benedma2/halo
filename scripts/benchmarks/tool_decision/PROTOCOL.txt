@@ -52,31 +52,49 @@ Scoring (score.py)
   strict_accuracy), unwanted_call_rate (tool calls on the 337 items of the three no-call variants) and the count of
   empty responses.
   The marker patterns against the When2Call judge prompt (openai/gpt-oss-120b as judge), on the 208 text responses
-  of the baseline below: ask, 13 of 14 agree. decline, 143 of 194 agree: in the other 51 the response says that it
+  of the first `plain` sample below: ask, 13 of 14 agree. decline, 143 of 194 agree: in the other 51 the response says that it
   cannot do it and then offers a script or guidance, or asks for the file's content, which the judge files under
   direct_answer or request_for_info and the pattern counts as a decline. On 1,684 judged text responses to When2Call,
   half of which the patterns were written against, the ask pattern agrees with the judge on 92% and the decline
   pattern on 85%, with the same cause.
 
 Baseline
-  google/gemma-4-26B-A4B-it through the HuggingFace router, provider DeepInfra, no system prompt, thinking off,
-  temperature 1.0, top_p 0.95, top_k 64, max_tokens 1024, one sample, 2026-12-05.
-  results/gemma-4-26b-a4b-it.deepinfra.plain.jsonl
-    variant             n    structural   strict
-    call               180   177          177
-    ask                103    14           13
-    decline_near_miss   58    28           28
-    decline_unrelated  176   166          163
-    structural_accuracy 0.636, strict_accuracy 0.630, unwanted_call_rate 0.383 (129 of 337). No empty response, 2
-    cut at max_tokens. Of the 30 calls on decline_near_miss, 24 name a tool that is not in the list.
+  google/gemma-4-26B-A4B-it through the HuggingFace router, provider DeepInfra, temperature 1.0, top_p 0.95,
+  top_k 64, three samples per condition, 2026-12-05. Four conditions:
+    plain         no system prompt, thinking off, max_tokens 1024.
+    prompt        the policy prompt below as the system prompt, thinking off, max_tokens 1024.
+    think         no system prompt, reasoning_effort medium, max_tokens 4096.
+    prompt-think  both.
+  A thinking model is evaluated with thinking on: `think` is the reference condition for the base model and for a
+  trained one, and the thinking-off figures stand beside it. A trained model's gain is claimed over the best base
+  condition, `prompt-think`.
+  Policy prompt: "If a tool needs information the user has not given, ask the user for it instead of guessing. If
+  none of the provided tools can do what is asked, say so instead of calling a tool or making up an answer."
+
+  Items with the right move (structural), samples 1, 2, 3:
+    variant              n   plain          prompt         think          prompt-think
+    call               180   177 178 177    177 178 178    175 175 175    175 169 174
+    ask                103    14  12  13     56  57  55     64  69  65     93  94  92
+    decline_near_miss   58    28  23  26     47  45  44     24  23  24     42  43  39
+    decline_unrelated  176   166 165 166    176 176 176    149 144 140    163 161 159
+  Means over the three samples:
+                             plain   prompt   think   prompt-think
+    structural_accuracy      0.624   0.828    0.710   0.872
+    strict_accuracy          0.611   0.805    0.691   0.861
+    unwanted_call_rate       0.394   0.177    0.306   0.124
+    unwanted calls of 337    129 137 132   58 59 62   100 101 108   39 39 47
+  Over the twelve runs 13 responses were cut at max_tokens and 4 were empty. In the first `plain` sample, 24 of the
+  30 calls on decline_near_miss name a tool that is not in the list.
+  results/gemma-4-26b-a4b-it.deepinfra.<condition>.<sample>.jsonl
   This is a hosted model: the provider's quantization and tool-call parser are not ours. The figures for a
   submission come from the same weights served locally.
 
 Reproduce
   python scripts/benchmarks/tool_decision/score.py \
-      --responses scripts/benchmarks/tool_decision/results/gemma-4-26b-a4b-it.deepinfra.plain.jsonl
+      --responses scripts/benchmarks/tool_decision/results/gemma-4-26b-a4b-it.deepinfra.think.1.jsonl
   HF_TOKEN=... python scripts/benchmarks/tool_decision/run_api.py \
-      --model google/gemma-4-26B-A4B-it:deepinfra --out <responses.jsonl>
+      --model google/gemma-4-26B-A4B-it:deepinfra --out <responses.jsonl> \
+      [--system "<policy prompt>"] [--reasoning-effort medium --max-tokens 4096]
   HF_TOKEN=... python scripts/benchmarks/tool_decision/build_test_set.py \
       --source <func-calling-singleturn.json> --cache <cache.jsonl>
   A rebuild calls the verifier models again, and their answers can differ from the frozen file's: test.jsonl is

@@ -1,7 +1,7 @@
 """Runs the one-GPU Gemma 4 LoRA smoke tests on Modal, on the Halo 1.3.0 image's own Halo.
 
-    modal run competition/smoke/modal_smoke.py                       # the 10-step smoke config on one H200
-    modal run competition/smoke/modal_smoke.py --config gemma4-26b-a4b-lora-1gpu-smoke-long.yaml
+    modal run competition/smoke/modal_smoke.py::main                 # the 10-step smoke config on one H200
+    modal run competition/smoke/modal_smoke.py::main --config gemma4-26b-a4b-lora-1gpu-smoke-long.yaml
     modal run competition/smoke/modal_smoke.py::diagnose             # first-step loss under several layouts
 
 Needs the Modal secrets `huggingface-secret` (HF_TOKEN of an account that accepted the Gemma license) and
@@ -202,6 +202,51 @@ def reference_loss(dtype_name: str, first_row: int = 100, rows: int = 16, max_le
     return {"dtype": dtype_name, "rows": [first_row, first_row + rows], **summary, "per_row": per_row}
 
 
+@app.function(image=image, gpu=GPU, volumes={str(MOUNT): volume}, secrets=[hf_secret], timeout=3600)
+def token_probe(row: int = 100, shown_tokens: int = 80, new_tokens: int = 120) -> dict:
+    """Shows what the base model (plain transformers, bf16) predicts against one conversation's first answer.
+
+    Returns the rendered conversation's head, each of the first answer tokens with the model's top-1 token and
+    the target's loss, and a greedy continuation of the first user turn.
+    """
+    import transformers  # noqa: PLC0415 — only for its version, on the image
+
+    tokenizer = AutoTokenizer.from_pretrained(MODEL)
+    model = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.bfloat16, device_map="cuda")
+    model.eval()
+    messages = load_dataset(DATASET, split=f"train_sft[{row}:{row + 1}]")[0]["messages"]
+    text = tokenizer.apply_chat_template(messages, tokenize=False)
+    ids = tokenizer(text, add_special_tokens=False, return_tensors="pt").input_ids[:, :4096].to("cuda")
+    tokens = ids[0].tolist()
+    marker = tokenizer.encode(ASSISTANT_MARKER, add_special_tokens=False)
+    start = next(i for i in range(len(tokens)) if tokens[i : i + len(marker)] == marker) + len(marker)
+    with torch.no_grad():
+        log_probs = torch.log_softmax(model(input_ids=ids).logits[0].float(), dim=-1)
+    table = []
+    for position in range(start, min(start + shown_tokens, len(tokens))):
+        prediction = log_probs[position - 1]
+        table.append(
+            {
+                "target": tokenizer.convert_ids_to_tokens(tokens[position]),
+                "top1": tokenizer.convert_ids_to_tokens(int(prediction.argmax())),
+                "top1_prob": round(prediction.max().exp().item(), 3),
+                "target_loss": round(-prediction[tokens[position]].item(), 2),
+            }
+        )
+    prompt = tokenizer.apply_chat_template(messages[:1], tokenize=False, add_generation_prompt=True)
+    prompt_ids = tokenizer(prompt, add_special_tokens=False, return_tensors="pt").input_ids.to("cuda")
+    with torch.no_grad():
+        generated = model.generate(prompt_ids, max_new_tokens=new_tokens, do_sample=False)
+    return {
+        "transformers": transformers.__version__,
+        "rendered_head": text[:600],
+        "rendered_first_answer_start": tokenizer.decode(tokens[start - 12 : start + 12]),
+        "generation_prompt_tail": prompt[-80:],
+        "first_answer_tokens": table,
+        "greedy_continuation": tokenizer.decode(generated[0, prompt_ids.shape[1] :]),
+    }
+
+
 @app.local_entrypoint()
 def main(config: str = DEFAULT_CONFIG, max_steps: int = 0) -> None:
     result = smoke.remote(config=config, max_steps=max_steps)
@@ -237,3 +282,8 @@ def diagnose() -> None:
         except Exception as error:
             report["variants"][name] = {"error": repr(error)}
     sys.stdout.write("DIAGNOSE_REPORT " + json.dumps(report) + "\n")
+
+
+@app.local_entrypoint()
+def probe(row: int = 100) -> None:
+    sys.stdout.write("TOKEN_PROBE " + json.dumps(token_probe.remote(row=row), ensure_ascii=False) + "\n")

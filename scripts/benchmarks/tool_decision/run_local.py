@@ -63,6 +63,35 @@ def render(tokenizer, item: dict, args: argparse.Namespace) -> str:
     )
 
 
+def generate_batch(tokenizer, model, prompts: list[str], stop_ids: list[int], args: argparse.Namespace) -> list[dict]:
+    """One sampled model turn per prompt, parsed, with how its generation ended."""
+    inputs = tokenizer(prompts, return_tensors="pt", padding=True, add_special_tokens=False).to("cuda")
+    with torch.no_grad():
+        output = model.generate(
+            **inputs,
+            do_sample=True,
+            temperature=args.temperature,
+            top_p=args.top_p,
+            top_k=args.top_k,
+            max_new_tokens=args.max_new_tokens,
+            eos_token_id=stop_ids,
+            pad_token_id=tokenizer.pad_token_id,
+        )
+    generated = []
+    for row in output[:, inputs.input_ids.shape[1] :]:
+        new_ids = row.tolist()
+        stopped = any(token in stop_ids for token in new_ids)
+        text = tokenizer.decode(new_ids, skip_special_tokens=False)
+        generated.append(
+            {
+                **parse_generation(text),
+                "finish_reason": "stop" if stopped else "length",
+                "raw": "" if stopped else SPECIAL.sub("", text),
+            }
+        )
+    return generated
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Collect a local model's tool-decision responses.")
     parser.add_argument("--model", required=True)
@@ -92,35 +121,23 @@ def main() -> None:
     jobs = [(item, sample, render(tokenizer, item, args)) for item in items for sample in range(1, args.samples + 1)]
     jobs.sort(key=lambda job: len(job[2]))  # a batch of prompts of similar length wastes little padding
     lines = {sample: [] for sample in range(1, args.samples + 1)}
-    for start in range(0, len(jobs), args.batch_size):
-        batch = jobs[start : start + args.batch_size]
-        inputs = tokenizer(
-            [prompt for _, _, prompt in batch], return_tensors="pt", padding=True, add_special_tokens=False
-        ).to("cuda")
-        with torch.no_grad():
-            output = model.generate(
-                **inputs,
-                do_sample=True,
-                temperature=args.temperature,
-                top_p=args.top_p,
-                top_k=args.top_k,
-                max_new_tokens=args.max_new_tokens,
-                eos_token_id=stop_ids,
-                pad_token_id=tokenizer.pad_token_id,
-            )
-        for (item, sample, _), row in zip(batch, output[:, inputs.input_ids.shape[1] :], strict=True):
-            new_ids = row.tolist()
-            stopped = any(token in stop_ids for token in new_ids)
-            text = tokenizer.decode(new_ids, skip_special_tokens=False)
-            lines[sample].append(
-                {
-                    "id": item["id"],
-                    **parse_generation(text),
-                    "finish_reason": "stop" if stopped else "length",
-                    "raw": SPECIAL.sub("", text) if not stopped else "",
-                }
-            )
-        sys.stdout.write(f"{min(start + args.batch_size, len(jobs))}/{len(jobs)} generations\n")
+    pending = [jobs[start : start + args.batch_size] for start in range(0, len(jobs), args.batch_size)]
+    done = 0
+    while pending:
+        batch = pending.pop(0)
+        try:
+            generated = generate_batch(tokenizer, model, [prompt for _, _, prompt in batch], stop_ids, args)
+        except torch.OutOfMemoryError:
+            if len(batch) == 1:
+                raise
+            torch.cuda.empty_cache()
+            pending[:0] = [batch[: len(batch) // 2], batch[len(batch) // 2 :]]
+            sys.stdout.write(f"out of memory at {len(batch)} prompts: halving the batch\n")
+            continue
+        for (item, sample, _), line in zip(batch, generated, strict=True):
+            lines[sample].append({"id": item["id"], **line})
+        done += len(batch)
+        sys.stdout.write(f"{done}/{len(jobs)} generations\n")
         sys.stdout.flush()
 
     order = {item["id"]: index for index, item in enumerate(items)}

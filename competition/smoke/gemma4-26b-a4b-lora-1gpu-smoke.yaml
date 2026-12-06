@@ -52,6 +52,8 @@ save_only_model: true
 logging_steps: 1
 logging_first_step: true
 enable_efficiency_metrics: true   # step time, tokens/s and peak GPU memory in the log
-report_to: none
+report_to: wandb               # live loss, learning rate, grad norm and memory curves; add --report_to=none to run without a key
+project_name: halo-ft-gemma
+run_name: smoke-gemma4-26b-a4b-lora-1gpu
 remove_unused_columns: false
 dataloader_num_workers: 2

@@ -4,6 +4,7 @@
     modal run competition/smoke/modal_smoke.py --max-steps 3   # shorter
 
 Needs the Modal secret `huggingface-secret` (HF_TOKEN of an account that accepted the Gemma license).
+and `wandb-secret` (WANDB_API_KEY; add WANDB_ENTITY to log into a team): the run logs to W&B project halo-ft-gemma.
 Prints the run log's tail, the peak GPU memory nvidia-smi saw and the files the run saved; exits 1 if the
 run failed or saved no adapter. Outputs stay on the Modal Volume `halo-runs` under /checkpoints.
 """
@@ -62,7 +63,7 @@ def _watch_gpu_memory(stop: threading.Event, peak_mib: list[int]) -> None:
     image=image,
     gpu=GPU,
     volumes={str(MOUNT): volume},
-    secrets=[modal.Secret.from_name("huggingface-secret")],
+    secrets=[modal.Secret.from_name("huggingface-secret"), modal.Secret.from_name("wandb-secret")],
     timeout=3600,
 )
 def smoke(max_steps: int = 10) -> dict:

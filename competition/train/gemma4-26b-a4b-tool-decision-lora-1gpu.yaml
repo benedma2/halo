@@ -38,7 +38,7 @@ lora_target_modules:
 per_device_train_batch_size: 1   # packing on Gemma 4 builds a dense mask over the whole batch: scale with accumulation
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 8
-num_train_epochs: 2.0
+max_steps: 230                  # about 2 epochs of the 5,395-row set: a step holds about 46 rows
 learning_rate: 1.0e-04
 lr_scheduler_type: cosine
 warmup_steps: 10
@@ -51,13 +51,13 @@ packing: true
 
 # --- Evaluation ---
 eval_strategy: steps
-eval_steps: 25
+eval_steps: 23
 eval_on_start: true            # the base model's loss on these rows before any update: low if the row format is native
 
 # --- Output ---
 output_dir: checkpoints/tool-decision-gemma4-26b-a4b-lora-1gpu
 save_strategy: steps
-save_steps: 50
+save_steps: 46                 # five adapters, the last at the final step
 save_only_model: true
 
 # --- Logging ---

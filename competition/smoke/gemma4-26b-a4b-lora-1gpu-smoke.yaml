@@ -1,0 +1,57 @@
+# Smoke test — Gemma-4 26B-A4B, attention-only LoRA (r=64), SFT on one GPU, no expert parallelism, 10 steps.
+# Asks one question: does this layout load, step, fit one H200 and save an adapter. Not a training recipe.
+# The layout (expert_parallel_size 1, plain PEFT on q/k/v/o) is the one Halo ships for Gemma 4 in
+# examples/grpo/environmental/gemma4/vllm/gemma4-26b-a4b-code-contests-lora-ep1.yaml; it has no SFT recipe.
+# Launch: modal run competition/smoke/modal_smoke.py   (or in the image: halo launch sft <this config> -n 1)
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none            # Gemma 4 has no aux-loss term and no bias-update support
+attn_implementation: sdpa      # the only viable backend for Gemma 4
+
+# --- Parallelism ---
+expert_parallel_size: 1        # one GPU, experts not split
+
+# --- Dataset (public, 200 rows are enough for 10 steps) ---
+dataset:
+- HuggingFaceH4/ultrachat_200k@train_sft[:200]
+conversation_field: messages
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>
+
+# --- LoRA (attention projections of the language model only) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 1
+max_steps: 10
+learning_rate: 1.0e-04
+lr_scheduler_type: constant
+gradient_checkpointing_kwargs:
+  use_reentrant: true          # a MoE runs reentrant gradient checkpointing
+
+# --- Sequence length ---
+max_length: 4096               # the length of the shipped DPO/SMPO Gemma 4 recipes
+packing: true
+
+# --- Output ---
+output_dir: checkpoints/smoke-gemma4-26b-a4b-lora-1gpu
+save_strategy: steps
+save_steps: 10
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+enable_efficiency_metrics: true   # step time, tokens/s and peak GPU memory in the log
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2

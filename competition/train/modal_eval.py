@@ -1,7 +1,7 @@
 """Samples a model's answers to a tool-decision test file on one Modal GPU, with plain transformers.
 
     modal run competition/train/modal_eval.py::main --test <test.jsonl> --out-dir <dir> --name <label> \
-        [--adapter <run>/<checkpoint>] [--samples 3] [--system "<prompt>"] [--limit 8]
+        [--adapter <run>/<checkpoint>] [--samples 3] [--seed 0] [--system "<prompt>"] [--limit 8]
 
 Runs scripts/benchmarks/tool_decision/run_local.py in the Halo 1.3.0 image, with Halo's Gemma 4 chat template,
 on the base model or on the base model with an adapter that modal_train.py left on the Modal Volume `halo-runs`
@@ -37,7 +37,9 @@ hf_secret = modal.Secret.from_name("huggingface-secret")
 
 
 @app.function(image=image, gpu=GPU, volumes={str(MOUNT): volume}, secrets=[hf_secret], timeout=14400)
-def sample_answers(test: str, name: str, adapter: str, samples: int, system: str, limit: int, batch_size: int) -> dict:
+def sample_answers(
+    test: str, name: str, adapter: str, samples: int, system: str, limit: int, batch_size: int, seed: int
+) -> dict:
     """Runs run_local.py on a test file's text and returns each sample file's text, with the run's exit code."""
     work = MOUNT / "eval" / name
     work.mkdir(parents=True, exist_ok=True)
@@ -51,6 +53,7 @@ def sample_answers(test: str, name: str, adapter: str, samples: int, system: str
         f"--out={work / name}",
         f"--samples={samples}",
         f"--batch-size={batch_size}",
+        f"--seed={seed}",
     ]
     if adapter:
         command.append(f"--adapter={MOUNT / 'checkpoints' / adapter}")
@@ -74,8 +77,9 @@ def main(
     system: str = "",
     limit: int = 0,
     batch_size: int = 16,
+    seed: int = 0,
 ) -> None:
-    result = sample_answers.remote(Path(test).read_text(), name, adapter, samples, system, limit, batch_size)
+    result = sample_answers.remote(Path(test).read_text(), name, adapter, samples, system, limit, batch_size, seed)
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     for file_name, text in result["files"].items():
         (Path(out_dir) / file_name).write_text(text)

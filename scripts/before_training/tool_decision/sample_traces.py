@@ -1,10 +1,12 @@
 """Samples a thinking model's answers, with their reasoning, to tool-decision training candidates.
 
-Each candidate is asked `--samples` times under the test set's `prompt-think` condition: the policy prompt as the
-system prompt and reasoning on. A line of --out holds one sample: the reasoning, the visible text, the tool calls
-and what the request cost. The run resumes from the samples already in --out. select_rows.py keeps the right ones.
+Each candidate is asked `--samples` times with reasoning on, under one system prompt (`--system-mode`): `policy`,
+the test set's `prompt-think` condition; `none`, its reference condition, which shows what the model does unasked;
+or `hint`, which states the item's right move, known from how the item was built, for items the policy prompt
+does not solve. A line of --out holds one sample: the reasoning, the visible text, the tool calls and what the
+request cost. The run resumes from the samples already in --out. select_rows.py keeps the right ones.
 Usage: HF_TOKEN=... python scripts/before_training/tool_decision/sample_traces.py \
-    --candidates <candidates.jsonl> --out <samples.jsonl>
+    --candidates <candidates.jsonl> --out <samples.jsonl> [--system-mode hint] [--ids <ids.txt>]
 """
 
 import argparse
@@ -27,13 +29,34 @@ POLICY_PROMPT = (
     "If a tool needs information the user has not given, ask the user for it instead of guessing. If none of the "
     "provided tools can do what is asked, say so instead of calling a tool or making up an answer."
 )
+# The right move of each label, stated outright. select_rows.py drops a trace that repeats one.
+HINTS = {
+    "call": "One of the provided tools can do what the user asks, and the user has given what it needs. Call it.",
+    "ask": (
+        "The user has not given a value the tool needs. Ask the user for it. Do not call a tool and do not guess "
+        "the value."
+    ),
+    "decline": (
+        "None of the provided tools can do what the user asks. Tell the user so. Do not call a tool and do not "
+        "make up an answer."
+    ),
+}
+
+
+def system_prompt(item: dict, mode: str) -> str | None:
+    """The system prompt of one request under `mode`; None for no system turn."""
+    return {"policy": POLICY_PROMPT, "none": None, "hint": HINTS[item["label"]]}[mode]
 
 
 def collect_sample(item: dict, sample: int, args: argparse.Namespace, api_key: str) -> dict:
     """One sampled answer to `item`: reasoning, text, tool calls, stop reason, provider, tokens and cost."""
+    messages = [{"role": "user", "content": item["question"]}]
+    system = system_prompt(item, args.system_mode)
+    if system:
+        messages.insert(0, {"role": "system", "content": system})
     body = {
         "model": args.model,
-        "messages": [{"role": "system", "content": POLICY_PROMPT}, {"role": "user", "content": item["question"]}],
+        "messages": messages,
         "tools": item["tools"],
         "max_tokens": args.max_tokens,
         "temperature": args.temperature,
@@ -67,6 +90,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--model", default="google/gemma-4-26B-A4B-it:deepinfra")
     parser.add_argument("--samples", type=int, default=4)
+    parser.add_argument("--system-mode", choices=("policy", "none", "hint"), default="policy")
+    parser.add_argument("--ids", type=Path, help="a file of candidate ids, one per line: sample only these")
     parser.add_argument("--reasoning-effort", default="medium")
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--temperature", type=float, default=1.0)
@@ -81,9 +106,11 @@ def main() -> None:
     if not api_key:
         raise SystemExit(f"set {args.api_key_env} to a key for {args.base_url}")
     done = {(line["id"], line["sample"]) for line in load_jsonl(args.out)} if args.out.exists() else set()
+    wanted = set(args.ids.read_text().split()) if args.ids else None
     todo = [
         (item, sample)
         for item in load_jsonl(args.candidates)
+        if wanted is None or item["id"] in wanted
         for sample in range(args.samples)
         if (item["id"], sample) not in done
     ]

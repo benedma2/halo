@@ -97,6 +97,11 @@ def _call(arguments: dict) -> list[dict]:
             {"content": "I cannot do that.", "reasoning": "The system instructions tell me to say so."},
             "refers_to_prompt",
         ),
+        (
+            DECLINE_ITEM,
+            {"content": "I cannot do that.", "reasoning": "The hint says no tool fits."},
+            "refers_to_prompt",
+        ),
     ],
 )
 def test_a_sample_is_kept_only_when_right_complete_and_free_of_the_prompt(item, fields, reason):
@@ -110,7 +115,8 @@ def test_a_row_holds_the_first_kept_sample_without_a_system_turn_and_a_wrong_one
         _sample(CALL_ITEM, 2, tool_calls=_call({"country": "Portugal"}), reasoning="Later sample."),
         _sample(DECLINE_ITEM, 0, tool_calls=_call({"country": "Portugal"})),
     ]
-    rows, stats = select_rows.select([CALL_ITEM, DECLINE_ITEM], samples)
+    rows, stats = select_rows.select([CALL_ITEM, DECLINE_ITEM], samples, [])
+    assert rows[0]["trace"] == "policy"
     assert [row["id"] for row in rows] == ["x-call"]
     user, assistant = rows[0]["messages"]
     assert user == {"role": "user", "content": CALL_ITEM["question"]}
@@ -122,3 +128,47 @@ def test_a_row_holds_the_first_kept_sample_without_a_system_turn_and_a_wrong_one
     assert rows[0]["rejected"]["content"] == "Which country?"
     assert (stats["call"]["kept"], stats["call"]["wrong_move"], stats["call"]["items_kept"]) == (2, 1, 1)
     assert (stats["decline_unrelated"]["items"], stats["decline_unrelated"]["items_kept"]) == (1, 0)
+
+
+DECLINE = "I'm sorry, I cannot do that with these tools."
+
+
+def test_a_hinted_sample_fills_only_an_item_the_policy_prompt_left_without_a_row():
+    policy = [
+        _sample(CALL_ITEM, 0, tool_calls=_call({"country": "Portugal"})),
+        _sample(DECLINE_ITEM, 0, tool_calls=_call({"country": "Portugal"})),
+    ]
+    hinted = [
+        _sample(CALL_ITEM, 0, tool_calls=_call({"country": "Portugal"}), reasoning="Hinted call."),
+        _sample(DECLINE_ITEM, 0, content=DECLINE, reasoning="No tool lists market trends."),
+    ]
+    rows, stats = select_rows.select([CALL_ITEM, DECLINE_ITEM], policy, hinted)
+    assert [(row["id"], row["trace"]) for row in rows] == [("x-call", "policy"), ("x-decline", "hint")]
+    assert rows[0]["messages"][1]["reasoning_content"] == "The tool fits."
+    assert stats["decline_unrelated"]["items_kept_by_hint"] == 1
+
+
+def test_narrowing_keeps_what_the_model_gets_wrong_unasked_and_tops_up_the_calls():
+    calls = [{**CALL_ITEM, "id": f"x-call-{index}"} for index in range(6)]
+    declines = [{**DECLINE_ITEM, "id": f"x-decline-{index}"} for index in range(4)]
+    items = calls + declines
+    kept = [_sample(item, 0, tool_calls=_call({"country": "Portugal"})) for item in calls]
+    kept += [_sample(item, 0, content=DECLINE) for item in declines]
+    rows, _ = select_rows.select(items, kept, [])
+    # Unasked, the model answers every call right, and calls a tool on the first two decline items in one sample.
+    unprompted = [_sample(item, 0, tool_calls=_call({"country": "Portugal"})) for item in calls]
+    for index, item in enumerate(declines):
+        unprompted.append(_sample(item, 0, content=DECLINE))
+        wrong = {"tool_calls": _call({"country": "Portugal"})} if index < 2 else {"content": DECLINE}
+        unprompted.append(_sample(item, 1, **wrong))
+    narrowed, counts = select_rows.narrow_to_unsolved(rows, items, unprompted, call_share=0.5)
+    assert [row["id"] for row in narrowed if row["variant"] != "call"] == ["x-decline-0", "x-decline-1"]
+    assert sum(row["variant"] == "call" for row in narrowed) == 2
+    assert counts["call_rows_added"] == 2
+    assert counts["decline_unrelated"] == {"rows": 2, "unsolved": 2, "by_hint": 0}
+
+
+def test_narrowing_refuses_a_row_with_no_unprompted_sample():
+    rows, _ = select_rows.select([CALL_ITEM], [_sample(CALL_ITEM, 0, tool_calls=_call({"country": "Portugal"}))], [])
+    with pytest.raises(ValueError, match="no unprompted sample"):
+        select_rows.narrow_to_unsolved(rows, [CALL_ITEM], [], call_share=0.33)

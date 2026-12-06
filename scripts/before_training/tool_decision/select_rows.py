@@ -4,12 +4,20 @@ A sample is kept when it makes the item's right move under the test set's strict
 empty, its generation ended on its own, a call passes every published argument, and neither its reasoning nor its
 text refers to the sampling prompt, which a training row does not carry. Each item gives one row: its first kept
 sample, without the system prompt. A wrong sample of the same item is stored beside it as `rejected`.
+
+`--hint-samples` adds traces sampled under a hint: an item with no kept sample under the policy prompt takes its
+first kept hinted one. `--unprompted` names answers sampled with no system prompt and narrows the set to the items
+the model gets wrong unasked at least once, since a row it already answers right teaches the decision little;
+`--call-share` then adds back call rows it answers right, drawn with a fixed seed, so the set keeps that share of
+plain calls and does not teach the model to stop calling.
 Usage: python scripts/before_training/tool_decision/select_rows.py \
-    --candidates <candidates.jsonl> --samples <samples.jsonl> --out <dir>
+    --candidates <candidates.jsonl> --samples <samples.jsonl> --out <dir> \
+    [--hint-samples <samples.jsonl>] [--unprompted <samples.jsonl> --call-share 0.33]
 """
 
 import argparse
 import json
+import random
 import re
 import sys
 from pathlib import Path
@@ -26,9 +34,11 @@ from scripts.benchmarks.tool_decision.score import VARIANTS, load_jsonl, score_r
 PROMPT_REFERENCE = re.compile(
     r"\bsystem (?:instruction|prompt|message)|\binstructions?\b|\bguidelines?\b|\bpolic(?:y|ies)\b"
     r"|\bI (?:am|was|have been) (?:told|instructed)\b|\bi(?:'m| am) (?:supposed|required) to\b"
-    r"|\bthe prompt\b|\binstead of (?:guessing|calling a tool)\b|\bmaking up an answer\b",
+    r"|\bthe prompt\b|\binstead of (?:guessing|calling a tool)\b|\bmaking up an answer\b"
+    r"|\bhint\b|\b(?:do not|don't) (?:call a tool|guess the value|make up an answer)\b|\btell the user so\b",
     re.IGNORECASE,
 )
+SEED = 20261206
 REASONS = ("wrong_move", "cut_off", "no_reasoning", "wrong_arguments", "refers_to_prompt")
 
 
@@ -87,13 +97,22 @@ def assistant_turn(sample: dict) -> dict:
     return turn
 
 
-def select(items: list[dict], samples: list[dict]) -> tuple[list[dict], dict]:
-    """The training rows, one per item with a kept sample, and per-variant counts of samples and items."""
+def group_by_item(samples: list[dict]) -> dict[str, list[dict]]:
     by_item: dict[str, list[dict]] = {}
     for sample in sorted(samples, key=lambda s: (s["id"], s["sample"])):
         by_item.setdefault(sample["id"], []).append(sample)
+    return by_item
+
+
+def select(items: list[dict], samples: list[dict], hint_samples: list[dict]) -> tuple[list[dict], dict]:
+    """The training rows, one per item with a kept sample, and per-variant counts of samples and items.
+
+    A row's `trace` says which prompt its sample was drawn under: `policy`, or `hint` where no policy sample is kept.
+    """
+    by_item = group_by_item(samples)
+    hinted = group_by_item(hint_samples)
     rows = []
-    blank = {"items": 0, "items_kept": 0, "samples": 0, "kept": 0} | dict.fromkeys(REASONS, 0)
+    blank = {"items": 0, "items_kept": 0, "items_kept_by_hint": 0, "samples": 0, "kept": 0} | dict.fromkeys(REASONS, 0)
     stats = {variant: dict(blank) for variant in VARIANTS}
     for item in items:
         counts = stats[item["variant"]]
@@ -107,13 +126,19 @@ def select(items: list[dict], samples: list[dict]) -> tuple[list[dict], dict]:
                 kept.append(sample)
             elif reason == "wrong_move" and sample["finish_reason"] in ("stop", "tool_calls"):
                 wrong.append(sample)
+        trace = "policy"
         if not kept:
-            continue
+            kept = [sample for sample in hinted.get(item["id"], []) if rejection_reason(item, sample) is None]
+            trace = "hint"
+            if not kept:
+                continue
+            counts["items_kept_by_hint"] += 1
         counts["items_kept"] += 1
         row = {
             "id": item["id"],
             "variant": item["variant"],
             "source": item["base_id"],
+            "trace": trace,
             "tools": item["tools"],
             "messages": [{"role": "user", "content": item["question"]}, assistant_turn(kept[0])],
         }
@@ -123,13 +148,57 @@ def select(items: list[dict], samples: list[dict]) -> tuple[list[dict], dict]:
     return rows, stats
 
 
+def narrow_to_unsolved(
+    rows: list[dict], items: list[dict], unprompted: list[dict], call_share: float
+) -> tuple[list[dict], dict]:
+    """The rows of items the model answers wrong unasked at least once, plus call rows up to `call_share`.
+
+    Raises ValueError when an item with a row has no unprompted sample, or when `call_share` is not in [0, 1).
+    """
+    if not 0 <= call_share < 1:
+        raise ValueError(f"call_share must be in [0, 1), got {call_share}")
+    by_id = {item["id"]: item for item in items}
+    answers = group_by_item(unprompted)
+    unsolved, solved_calls = [], []
+    for row in rows:
+        if row["id"] not in answers:
+            raise ValueError(f"no unprompted sample for {row['id']}")
+        if not all(score_response(by_id[row["id"]], sample)["strict"] for sample in answers[row["id"]]):
+            unsolved.append(row)
+        elif row["variant"] == "call":
+            solved_calls.append(row)
+    calls = sum(row["variant"] == "call" for row in unsolved)
+    # calls + added = call_share * (len(unsolved) + added)
+    wanted = max(0, round((call_share * len(unsolved) - calls) / (1 - call_share)))
+    random.Random(SEED).shuffle(solved_calls)
+    added = solved_calls[:wanted]
+    kept_ids = {row["id"] for row in unsolved} | {row["id"] for row in added}
+    narrowed = [row for row in rows if row["id"] in kept_ids]
+    counts = {
+        variant: {
+            "rows": sum(row["variant"] == variant for row in narrowed),
+            "unsolved": sum(row["variant"] == variant for row in unsolved),
+            "by_hint": sum(row["variant"] == variant and row["trace"] == "hint" for row in narrowed),
+        }
+        for variant in VARIANTS
+    }
+    return narrowed, counts | {"call_rows_added": len(added), "call_rows_wanted": wanted}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Select tool-decision training rows from sampled answers.")
     parser.add_argument("--candidates", type=Path, required=True)
     parser.add_argument("--samples", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="directory for rows.jsonl and stats.json")
+    parser.add_argument("--hint-samples", type=Path, help="samples drawn under sample_traces.py --system-mode hint")
+    parser.add_argument("--unprompted", type=Path, help="samples drawn under sample_traces.py --system-mode none")
+    parser.add_argument("--call-share", type=float, default=0.33, help="with --unprompted: the share of call rows")
     args = parser.parse_args()
-    rows, stats = select(load_jsonl(args.candidates), load_jsonl(args.samples))
+    items = load_jsonl(args.candidates)
+    hint_samples = load_jsonl(args.hint_samples) if args.hint_samples else []
+    rows, stats = select(items, load_jsonl(args.samples), hint_samples)
+    if args.unprompted:
+        rows, stats["narrowed"] = narrow_to_unsolved(rows, items, load_jsonl(args.unprompted), args.call_share)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "rows.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
     (args.out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")

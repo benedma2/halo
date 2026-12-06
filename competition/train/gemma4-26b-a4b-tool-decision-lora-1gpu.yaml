@@ -1,0 +1,72 @@
+# Tool-decision fine-tune, first run — Gemma-4 26B-A4B, attention-only LoRA (r=64), SFT on one GPU.
+# Rows: a request, its tools, Gemma 4's own reasoning and the right move (call, ask or decline), built by
+# scripts/before_training/tool_decision/ and uploaded by the launcher. No system prompt in any row.
+# Layout and keys from competition/smoke/gemma4-26b-a4b-lora-1gpu-smoke-long.yaml, which ran on one H200.
+# Launch: modal run competition/train/modal_train.py::main --rows <rows.jsonl of select_rows.py>
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none            # Gemma 4 has no aux-loss term and no bias-update support
+attn_implementation: sdpa      # the only viable backend for Gemma 4
+
+# --- Parallelism ---
+expert_parallel_size: 1        # one GPU, experts not split
+
+# --- Dataset (the launcher writes it to the volume; 3% is split off as the eval set) ---
+dataset:
+- /mnt/halo/data/tool-decision/train.jsonl
+test_size: 0.03
+conversation_field: messages
+tools_field: tools
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>
+# Renders a turn's reasoning_content as the thought channel, which the hub template leaves out; thinking is on.
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+
+# --- LoRA (attention projections of the language model only) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Training ---
+per_device_train_batch_size: 1   # packing on Gemma 4 builds a dense mask over the whole batch: scale with accumulation
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2.0
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+gradient_checkpointing_kwargs:
+  use_reentrant: true          # a MoE runs reentrant gradient checkpointing
+
+# --- Sequence length ---
+max_length: 4096
+packing: true
+
+# --- Evaluation ---
+eval_strategy: steps
+eval_steps: 25
+eval_on_start: true            # the base model's loss on these rows before any update: low if the row format is native
+
+# --- Output ---
+output_dir: checkpoints/tool-decision-gemma4-26b-a4b-lora-1gpu
+save_strategy: steps
+save_steps: 50
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+log_decoded_samples: true      # the first rendered rows, to read against a real generation
+enable_efficiency_metrics: true
+report_to: wandb
+project_name: halo-ft-gemma
+run_name: tool-decision-gemma4-26b-a4b-lora-1gpu
+remove_unused_columns: false
+dataloader_num_workers: 2

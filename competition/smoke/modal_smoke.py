@@ -3,7 +3,7 @@
     modal run competition/smoke/modal_smoke.py                 # H200, the default
     modal run competition/smoke/modal_smoke.py --max-steps 3   # shorter
 
-Needs the Modal secret `huggingface-secret` (HF_TOKEN of an account that accepted the Gemma license).
+Needs the Modal secret `huggingface-secret` (HF_TOKEN of an account that accepted the Gemma license)
 and `wandb-secret` (WANDB_API_KEY; add WANDB_ENTITY to log into a team): the run logs to W&B project halo-ft-gemma.
 Prints the run log's tail, the peak GPU memory nvidia-smi saw and the files the run saved; exits 1 if the
 run failed or saved no adapter. Outputs stay on the Modal Volume `halo-runs` under /checkpoints.

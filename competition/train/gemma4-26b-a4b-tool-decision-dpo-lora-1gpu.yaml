@@ -1,0 +1,73 @@
+# Tool-decision preference run — Gemma-4 26B-A4B, DPO with an SFT anchor, attention-only LoRA (r=64), one GPU.
+# Pairs: a request and its tools, the right move with its reasoning (chosen) and a wrong move the base model made
+# on the same request (rejected), built by scripts/before_training/tool_decision/ and uploaded by the launcher.
+# Keys from examples/preference/gemma4/dpo-gemma4-26b-a4b-tulu3-prefmix-ep.yaml (EP=8) and the one-GPU layout of
+# gemma4-26b-a4b-tool-decision-lora-1gpu.yaml beside this file. The learning rate is a first guess, not tuned.
+# Launch: modal run competition/train/modal_train.py::dpo --rows <rows.jsonl of select_rows.py>
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none            # Gemma 4 has no aux-loss term and no bias-update support
+attn_implementation: sdpa      # the only viable backend for Gemma 4
+
+# --- Parallelism ---
+expert_parallel_size: 1        # one GPU, experts not split
+
+# --- Dataset (the launcher writes it to the volume) ---
+dataset: /mnt/halo/data/tool-decision/pairs.jsonl
+test_size: 0.05
+tools_field: tools
+# Renders a turn's reasoning_content as the thought channel, which the hub template leaves out; thinking is on.
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+
+# --- DPO (the adapter-free base is the reference; the sft term anchors the chosen answer) ---
+beta: 0.1
+loss_type:
+- sigmoid
+- sft
+
+# --- LoRA (attention projections of the language model only) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+max_steps: 150
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true          # a MoE runs reentrant gradient checkpointing
+
+# --- Sequence length ---
+max_length: 4096
+generation_max_prompt_length: 2048
+
+# --- Evaluation ---
+eval_strategy: steps
+eval_steps: 25
+
+# --- Output ---
+output_dir: checkpoints/tool-decision-dpo-gemma4-26b-a4b-lora-1gpu
+save_strategy: steps
+save_steps: 50
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: wandb
+project_name: halo-ft-gemma
+run_name: tool-decision-dpo-gemma4-26b-a4b-lora-1gpu
+dataloader_num_workers: 2

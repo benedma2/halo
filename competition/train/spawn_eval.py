@@ -61,6 +61,9 @@ def main() -> None:
     for file_name, text in result["files"].items():
         (args.out_dir / file_name).write_text(text)
         sys.stdout.write(f"wrote {args.out_dir / file_name}: {len(text.splitlines())} lines\n")
+    timing = {key: result[key] for key in ("startup_seconds", "sampling_seconds", "failed_requests") if key in result}
+    if timing:
+        sys.stdout.write(f"{timing}\n")
     if result["returncode"] != 0 or not result["files"]:
         raise SystemExit(1)
 

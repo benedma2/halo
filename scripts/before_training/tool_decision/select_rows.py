@@ -3,7 +3,9 @@
 A sample is kept when it makes the item's right move under the test set's strict score, its reasoning is not
 empty, its generation ended on its own, a call passes every published argument, and neither its reasoning nor its
 text refers to the sampling prompt, which a training row does not carry. Each item gives one row: its first kept
-sample, without the system prompt. A wrong sample of the same item is stored beside it as `rejected`.
+sample, without the system prompt. A wrong answer to the same item is stored beside it as `rejected`, which makes
+the row a preference pair: the first complete answer that makes another move, from `--wrong-samples` and then
+from `--samples`.
 
 `--hint-samples` adds traces sampled under a hint: an item with no kept sample under the policy prompt takes its
 first kept hinted one. `--unprompted` names answers sampled with no system prompt and narrows the set to the items
@@ -28,7 +30,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.benchmarks.tool_decision.build_test_set import is_same_value  # noqa: E402
-from scripts.benchmarks.tool_decision.score import VARIANTS, load_jsonl, score_response  # noqa: E402
+from scripts.benchmarks.tool_decision.score import VARIANTS, is_ask, is_decline, load_jsonl, score_response  # noqa: E402
 
 # A trace that leans on the sampling prompt: the row it would give has no such prompt to lean on.
 PROMPT_REFERENCE = re.compile(
@@ -104,28 +106,59 @@ def group_by_item(samples: list[dict]) -> dict[str, list[dict]]:
     return by_item
 
 
-def select(items: list[dict], samples: list[dict], hint_samples: list[dict]) -> tuple[list[dict], dict]:
+def is_usable_wrong(item: dict, sample: dict, prompted: bool) -> bool:
+    """Whether a sample can stand as the wrong answer of a pair: a complete answer that makes another move.
+
+    Another move is a call where none is right, no call of the right tool, a question where a refusal is right or
+    a refusal where a question is right. An answer that reads as neither or as both is left out, so the right move
+    in unusual words is never taught as wrong. Like a kept sample, it has reasoning, and one drawn under a
+    system prompt (`prompted`) does not refer to it: a pair must not be told apart by a mention of the prompt.
+    """
+    if sample["finish_reason"] not in ("stop", "tool_calls") or not sample["reasoning"].strip():
+        return False
+    if score_response(item, sample)["structural"]:
+        asks, declines = is_ask(sample["content"]), is_decline(sample["content"])
+        other_move = (declines and not asks) if item["label"] == "ask" else (asks and not declines)
+        if item["label"] == "call" or not other_move:
+            return False
+    refers = PROMPT_REFERENCE.search(sample["reasoning"]) or PROMPT_REFERENCE.search(sample["content"])
+    return not (prompted and refers)
+
+
+def select(
+    items: list[dict],
+    samples: list[dict],
+    hint_samples: list[dict],
+    wrong_samples: list[dict] | None = None,
+) -> tuple[list[dict], dict]:
     """The training rows, one per item with a kept sample, and per-variant counts of samples and items.
 
     A row's `trace` says which prompt its sample was drawn under: `policy`, or `hint` where no policy sample is kept.
+    Its `rejected` answer, where it has one, is the first usable wrong answer among `wrong_samples` (drawn with no
+    system prompt, in the order given), then among `samples`.
     """
     by_item = group_by_item(samples)
     hinted = group_by_item(hint_samples)
+    wrong_by_item: dict[str, list[tuple[dict, bool]]] = {}
+    for sample in wrong_samples or []:
+        wrong_by_item.setdefault(sample["id"], []).append((sample, False))
+    for sample in samples:
+        wrong_by_item.setdefault(sample["id"], []).append((sample, True))
     rows = []
     blank = {"items": 0, "items_kept": 0, "items_kept_by_hint": 0, "samples": 0, "kept": 0} | dict.fromkeys(REASONS, 0)
     stats = {variant: dict(blank) for variant in VARIANTS}
     for item in items:
         counts = stats[item["variant"]]
         counts["items"] += 1
-        kept, wrong = [], []
+        kept = []
         for sample in by_item.get(item["id"], []):
             reason = rejection_reason(item, sample)
             counts["samples"] += 1
             counts["kept" if reason is None else reason] += 1
             if reason is None:
                 kept.append(sample)
-            elif reason == "wrong_move" and sample["finish_reason"] in ("stop", "tool_calls"):
-                wrong.append(sample)
+        candidates = wrong_by_item.get(item["id"], [])
+        wrong = [sample for sample, prompted in candidates if is_usable_wrong(item, sample, prompted)]
         trace = "policy"
         if not kept:
             kept = [sample for sample in hinted.get(item["id"], []) if rejection_reason(item, sample) is None]
@@ -191,12 +224,20 @@ def main() -> None:
     parser.add_argument("--samples", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="directory for rows.jsonl and stats.json")
     parser.add_argument("--hint-samples", type=Path, help="samples drawn under sample_traces.py --system-mode hint")
+    parser.add_argument(
+        "--wrong-samples",
+        type=Path,
+        nargs="+",
+        default=[],
+        help="answers sampled with no system prompt, to take a row's `rejected` answer from before --samples",
+    )
     parser.add_argument("--unprompted", type=Path, help="samples drawn under sample_traces.py --system-mode none")
     parser.add_argument("--call-share", type=float, default=0.33, help="with --unprompted: the share of call rows")
     args = parser.parse_args()
     items = load_jsonl(args.candidates)
     hint_samples = load_jsonl(args.hint_samples) if args.hint_samples else []
-    rows, stats = select(items, load_jsonl(args.samples), hint_samples)
+    wrong_samples = [sample for path in args.wrong_samples for sample in load_jsonl(path)]
+    rows, stats = select(items, load_jsonl(args.samples), hint_samples, wrong_samples)
     if args.unprompted:
         rows, stats["narrowed"] = narrow_to_unsolved(rows, items, load_jsonl(args.unprompted), args.call_share)
     args.out.mkdir(parents=True, exist_ok=True)

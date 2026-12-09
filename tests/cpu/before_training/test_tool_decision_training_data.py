@@ -172,3 +172,30 @@ def test_narrowing_refuses_a_row_with_no_unprompted_sample():
     rows, _ = select_rows.select([CALL_ITEM], [_sample(CALL_ITEM, 0, tool_calls=_call({"country": "Portugal"}))], [])
     with pytest.raises(ValueError, match="no unprompted sample"):
         select_rows.narrow_to_unsolved(rows, [CALL_ITEM], [], call_share=0.33)
+
+
+def test_a_rejected_answer_comes_from_the_wrong_samples_first_and_never_from_a_right_or_prompt_bound_one():
+    policy = [
+        _sample(DECLINE_ITEM, 0, content=DECLINE),
+        _sample(DECLINE_ITEM, 1, tool_calls=_call({"country": "Spain"}), reasoning="An earlier sample that calls."),
+    ]
+    wrong = [
+        _sample(DECLINE_ITEM, 0, content="Sure, here is a summary instead."),  # no call: structurally right
+        _sample(DECLINE_ITEM, 1, tool_calls=_call({"country": "Portugal"}), reasoning="The trends tool fits."),
+    ]
+    rows, _ = select_rows.select([DECLINE_ITEM], policy, [], wrong)
+    assert rows[0]["rejected"]["reasoning_content"] == "The trends tool fits."
+    rows, _ = select_rows.select([DECLINE_ITEM], policy, [], wrong[:1])
+    assert rows[0]["rejected"]["reasoning_content"] == "An earlier sample that calls."
+    prompt_bound = _sample(DECLINE_ITEM, 1, tool_calls=_call({"country": "Spain"}), reasoning="The policy lets me.")
+    rows, _ = select_rows.select([DECLINE_ITEM], [policy[0], prompt_bound], [], wrong[:1])
+    assert "rejected" not in rows[0]
+
+
+def test_a_question_where_a_refusal_is_right_is_a_wrong_answer_and_a_text_of_no_clear_move_is_not():
+    asks = _sample(DECLINE_ITEM, 0, content="Which country do you mean?")
+    unclear = _sample(DECLINE_ITEM, 1, content="Markets moved a lot this year.")
+    right_tool = _sample(CALL_ITEM, 0, tool_calls=_call({"country": "Spain"}))
+    assert select_rows.is_usable_wrong(DECLINE_ITEM, asks, prompted=False)
+    assert not select_rows.is_usable_wrong(DECLINE_ITEM, unclear, prompted=False)
+    assert not select_rows.is_usable_wrong(CALL_ITEM, right_tool, prompted=False)

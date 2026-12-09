@@ -1,7 +1,8 @@
 """Runs the tool-decision fine-tune on one Modal GPU, on the Halo 1.3.0 image's own Halo.
 
     modal run competition/train/modal_train.py::main --rows <rows.jsonl> [--run-name <name>] [--max-steps 2]
-    modal run competition/train/modal_train.py::dpo --rows <rows.jsonl> [--run-name <name>] [--max-steps 5]
+    modal run competition/train/modal_train.py::dpo --rows <rows.jsonl> [--run-name <name>] [--max-steps 5] \
+        [--overrides "--learning_rate=5e-6 --resume_from_checkpoint={checkpoints}/<run>/checkpoint-N"]
 
 `main` is the SFT run. `dpo` is the preference run: it takes the rows that carry a `rejected` answer and trains
 the pair with the DPO config beside this file.
@@ -119,12 +120,18 @@ def watch_gpu_memory(stop: threading.Event, peak_mib: list[int]) -> None:
 
 
 @app.function(image=image, gpu=GPU, volumes={str(MOUNT): volume}, secrets=[hf_secret, wandb_secret], timeout=14400)
-def train(run_name: str, max_steps: int = 0, method: str = "sft", config: str = CONFIG) -> dict:
-    """One `halo launch <method>` of a config; max_steps > 0 shortens it and saves at its last step."""
+def train(
+    run_name: str, max_steps: int = 0, method: str = "sft", config: str = CONFIG, overrides: list[str] | None = None
+) -> dict:
+    """One `halo launch <method>` of a config; max_steps > 0 shortens it and saves at its last step.
+
+    `overrides` are further `--key=value` fields; a `{checkpoints}` in one stands for the volume's checkpoint folder.
+    """
     for subdir in ("hf/datasets", "tmp", "checkpoints"):
         (MOUNT / subdir).mkdir(parents=True, exist_ok=True)
     output_dir = MOUNT / "checkpoints" / run_name
-    overrides = [f"--max_steps={max_steps}", f"--save_steps={max_steps}"] if max_steps else []
+    fields = [f"--max_steps={max_steps}", f"--save_steps={max_steps}"] if max_steps else []
+    fields += [field.replace("{checkpoints}", str(MOUNT / "checkpoints")) for field in overrides or []]
     stop, peak_mib = threading.Event(), [0]
     watcher = threading.Thread(target=watch_gpu_memory, args=(stop, peak_mib), daemon=True)
     watcher.start()
@@ -138,7 +145,7 @@ def train(run_name: str, max_steps: int = 0, method: str = "sft", config: str = 
             "1",
             f"--output_dir={output_dir}",
             f"--run_name={run_name}",
-            *overrides,
+            *fields,
         ],
         cwd="/workspace",
         check=False,
@@ -195,9 +202,14 @@ def main(rows: str, run_name: str = "tool-decision-gemma4-26b-a4b-lora-1gpu", ma
 
 
 @app.local_entrypoint()
-def dpo(rows: str, run_name: str = "tool-decision-dpo-gemma4-26b-a4b-lora-1gpu", max_steps: int = 0) -> None:
+def dpo(
+    rows: str, run_name: str = "tool-decision-dpo-gemma4-26b-a4b-lora-1gpu", max_steps: int = 0, overrides: str = ""
+) -> None:
     pairs = [pair_row(row) for row in read_rows(rows) if row.get("rejected")]
     if not pairs:
         raise SystemExit(f"no row of {rows} carries a rejected answer")
     upload(pairs, Path(rows).with_name("pairs.dataset.jsonl"), PAIRS_PATH)
-    report(train.remote(run_name=run_name, max_steps=max_steps, method="dpo", config=DPO_CONFIG))
+    result = train.remote(
+        run_name=run_name, max_steps=max_steps, method="dpo", config=DPO_CONFIG, overrides=overrides.split()
+    )
+    report(result)

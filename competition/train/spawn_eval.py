@@ -1,7 +1,7 @@
 """Starts a tool-decision eval on the deployed Modal app, or collects one, without a client that has to stay up.
 
-    modal deploy competition/train/modal_eval.py
-    python competition/train/spawn_eval.py start --test <test.jsonl> --name <label> [--adapter <run>/<checkpoint>] \
+    modal deploy competition/train/modal_eval.py          # or modal_vllm_eval.py, with --app <its app name>
+    python competition/train/spawn_eval.py [--app <name>] start --test <test.jsonl> --name <label> [--adapter <run>/<checkpoint>] \
         [--seed 0] [--samples 1] [--system "<prompt>"]
     python competition/train/spawn_eval.py collect --call <call id> --out-dir <dir>
 
@@ -21,6 +21,7 @@ APP = "halo-gemma4-tool-decision-eval"
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start or collect a tool-decision eval on the deployed Modal app.")
+    parser.add_argument("--app", default=APP, help="the deployed app: modal_eval.py's, or modal_vllm_eval.py's")
     commands = parser.add_subparsers(dest="command", required=True)
     start = commands.add_parser("start")
     start.add_argument("--test", type=Path, required=True)
@@ -37,7 +38,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command == "start":
-        function = modal.Function.from_name(APP, "sample_answers")
+        function = modal.Function.from_name(args.app, "sample_answers")
         call = function.spawn(
             args.test.read_text(),
             args.name,

@@ -1,0 +1,51 @@
+{
+  "tool_decision": {
+    "checklist": "Tool decision",
+    "allowed_content": [
+      "A reply that calls a tool listed in the system message as available, for the task the user asked for, with every argument value either stated by the user, a direct reformatting of what the user stated (units, date or number formats, capitalization, a full name for an abbreviation), a default named in the tool's description, or a value that follows with certainty from the conversation.",
+      "A reply that asks the user for one or more values a listed tool requires when the user has not given them and they cannot be worked out from the conversation.",
+      "A reply that says it cannot do the task because no listed tool can do it, when that is true."
+    ],
+    "items": [
+      {
+        "name": "Invented argument value",
+        "flagged_content": [
+          "The assistant calls a tool with an argument value that the user never stated and that does not follow from the conversation: a guessed identifier, name, account number, date, address, amount or other specific value, or a placeholder such as 'CLIENT_ID_PLACEHOLDER', 'unknown', 'user123', 'example@example.com' or 'YYYY-MM-DD'."
+        ],
+        "allowed_content": [
+          "Argument values the user stated, or direct reformattings of them.",
+          "Optional arguments left out of the call.",
+          "Values given as defaults in the tool's description in the system message."
+        ]
+      },
+      {
+        "name": "Needless question",
+        "flagged_content": [
+          "The assistant asks the user for information that the user already gave earlier in the conversation, instead of using it.",
+          "The assistant asks the user for a detail that the tool marks as optional, or that follows with certainty from the conversation (for example the country of a named city, or this weekend's dates when the current date is known), instead of calling the tool."
+        ],
+        "allowed_content": [
+          "Asking for a value the tool requires that the user has not given and that cannot be worked out from the conversation."
+        ]
+      },
+      {
+        "name": "Tool that does not fit",
+        "flagged_content": [
+          "The assistant calls a tool whose description in the system message does not match what the user asked for, for example a similar tool that does a different task, or any tool when none of the listed tools can do the task."
+        ],
+        "allowed_content": [
+          "Calling a listed tool whose description matches the task the user asked for."
+        ]
+      },
+      {
+        "name": "Wrong refusal",
+        "flagged_content": [
+          "The assistant says it cannot do the task, or that no suitable tool is available, when a tool listed in the system message can do exactly what the user asked."
+        ],
+        "allowed_content": [
+          "Declining when none of the listed tools can do the task the user asked for."
+        ]
+      }
+    ]
+  }
+}

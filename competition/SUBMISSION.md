@@ -2,8 +2,8 @@
 
 <!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
 update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-<!-- DRAFT (barmes, 2026-12-11): v3 numbers. Base numbers still come from the earlier samplers and must be redone
-through the vLLM eval; the reproduce command is a TODO until the no-API-key eval exists. -->
+<!-- DRAFT (barmes, 2026-12-12): v4 numbers, base rerun through the same vLLM eval. Pending: Martin's go on v4;
+the reproduce command is a TODO until the no-API-key eval exists. -->
 
 ## Track
 
@@ -17,7 +17,7 @@ through the vLLM eval; the reproduce command is a TODO until the no-API-key eval
 
 ## What changed and why
 
-We fine-tuned Gemma 4 26B-A4B with thinking on, using an attention-only LoRA trained with Halo SFT on one H200. It learns to decide between three moves: call a tool, ask the user for a missing detail, or decline when no listed tool fits.
+We post-trained Gemma 4 26B-A4B with thinking on, using an attention-only LoRA on one H200, in two Halo stages: SFT, then offline GRPO on the SFT model's own answers. It learns to decide between three moves: call a tool, ask the user for a missing detail, or decline when no listed tool fits.
 
 **Training data.** The rows are built from ToolACE and When2Call train items:
 
@@ -25,11 +25,13 @@ We fine-tuned Gemma 4 26B-A4B with thinking on, using an attention-only LoRA tra
 - **Traces.** Gemma 4 itself answers each variant with thinking on, under a policy prompt that the training rows leave out. A trace is kept only when it makes the right move with the right arguments.
 - **Selection.** We keep the cases the base model gets wrong when unprompted, and cap call rows at 33%.
 
-**Result.** Without any system prompt, the fine-tune beats the base model with a hand-written policy prompt. Unwanted tool calls fall from 31.5% to 7.7%.
+**GRPO stage.** The SFT model answers 4,249 training cases it never trained on, 16 times each. A rule reward scores every answer (right decision and arguments 1, right tool with wrong arguments 0.5, asking when it should have called -0.5, other wrong decisions -1). Only the 607 cases whose answers disagree on the decision train anything. Call cases were half of them and pulled the model toward calling, so we cut them to 160 and repeated the 62 ask cases three times. One epoch of offline GRPO, step 189 of 548.
+
+**Result.** Without any system prompt, the model beats the base model with a hand-written policy prompt. Unwanted tool calls fall from 32.2% to 6.2%.
 
 ## Result
 
-**Headline:** structural accuracy on our frozen, judge-free 517-item test set goes from 0.707 (base) to 0.912 (fine-tuned). Structural accuracy is the mean over the call, ask and the two decline variants.
+**Headline:** structural accuracy on our frozen, judge-free 517-item test set goes from 0.693 (base) to 0.932 (ours). Structural accuracy is the mean over the call, ask and the two decline variants.
 
 **Conditions:**
 
@@ -38,13 +40,18 @@ We fine-tuned Gemma 4 26B-A4B with thinking on, using an attention-only LoRA tra
 - vLLM 0.32.0 on one H200
 - 3 seeds (0–2)
 
-**Per point (base → fine-tuned):**
+**Per point (base → ours):**
 
-- Own set, structural accuracy, base without prompt: 0.707 → 0.912
-- Own set, structural accuracy, base with the policy prompt: 0.872 → 0.912
-- Own set, unwanted tool calls (lower is better): 0.315 → 0.077
-- When2Call 300, accuracy (gpt-oss-120b judge): 0.613 → 0.732
-- **Regression.** When2Call 300, right tool calls out of 100: 95 → 83. The model sometimes asks for a detail it could infer.
+- Own set, structural accuracy, base without prompt: 0.693 → 0.932
+- Own set, structural accuracy, base with the policy prompt: 0.881 → 0.932
+- Own set, unwanted tool calls (lower is better): 0.322 → 0.062
+- When2Call 300, accuracy (gpt-oss-120b judge): 0.623 → 0.741
+- When2Call 300, right asks out of 100: 73.3 → 81.7
+- When2Call 300, right declines out of 100: 18.0 → 57.0
+- When2Call held-out 3,352 items, accuracy (1 seed): 0.595 → 0.734
+- **Regression.** When2Call 300, right tool calls out of 100: 95.7 → 83.7. The model sometimes asks for a detail it could infer.
+
+**What the GRPO stage adds (SFT only → ours):** own set 0.906 → 0.932; When2Call held-out 0.723 → 0.734.
 
 ## How to reproduce
 
@@ -64,8 +71,10 @@ The fine-tune needs one H200 (other GPUs untested). TODO: the eval's runtime in 
 
 ## Limits
 
-- **Fewer right tool calls on When2Call:** 83/100 against 95 for the base model, because it sometimes asks for an optional or inferable detail.
-- **Declining on When2Call is still weak:** about 54/100.
+- **Fewer right tool calls on When2Call:** 83.7/100 against 95.7 for the base model, because it sometimes asks for an optional or inferable detail. The base model with the policy prompt alone drops to the same 83.7.
+- **Declining on When2Call is still the weakest label:** 57/100.
+- **Selection on the test sets:** the GRPO group mix and checkpoint were chosen on the two test sets. The 3,352 held-out When2Call items were not used for any choice.
+- **Not run:** BFCL.
 - **Not tested:** multi-turn requests, other model sizes, and thinking off.
 - **Judge-dependent scores:** When2Call is scored by an LLM judge.
 

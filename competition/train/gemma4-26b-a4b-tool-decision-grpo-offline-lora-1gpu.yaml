@@ -58,7 +58,7 @@ save_steps: 50
 save_only_model: true
 eval_strategy: steps
 eval_steps: 50
-num_eval_examples: 0
+generate_eval_examples: false   # the vLLM eval measures the model; generation here only costs time
 # --- Logging ---
 logging_steps: 1
 logging_first_step: true

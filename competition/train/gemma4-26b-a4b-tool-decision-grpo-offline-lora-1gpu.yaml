@@ -22,7 +22,7 @@ force_chat_template: true
 loss_type: dapo                # token mean over the step's rows, each weighted 1/group_size
 advantage_method: quantile_norm   # ranks the group's rewards: our rewards are a few discrete levels
 drop_degenerate_groups: true   # onpolicy_rows.py writes mixed groups only; this guards the rest
-kl_beta: 0.05                  # k3 KL to the adapter-free base, scored live with the adapters disabled (PEFT)
+kl_beta: 0.0                   # PEFT reference = adapter-free BASE, not v3 (smoke: v3-vs-base KL 0.15-0.2 at lr 0), so a KL term would pull v4 back toward the over-calling base; low lr + 1 epoch instead
 initial_min_log_prob: -0.5     # floor on negative-advantage log-probs, scheduled to min_log_prob
 use_chunked_grpo_logprobs: true   # Gemma 4's ~262k vocabulary: no [B, T, V] logits tensor
 # --- LoRA (attention projections of the language model only, as v3) ---
@@ -38,7 +38,7 @@ lora_target_modules:
 # --- Training ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-gradient_accumulation_steps: 16   # two groups of 8 per optimizer step
+gradient_accumulation_steps: 16   # 16 groups (rows) per optimizer step
 num_train_epochs: 1.0
 learning_rate: 5.0e-06
 weight_decay: 0.01

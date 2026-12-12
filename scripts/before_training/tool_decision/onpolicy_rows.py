@@ -27,17 +27,37 @@ if str(REPO_ROOT) not in sys.path:
 
 from scripts.before_training.tool_decision.select_rows import (  # noqa: E402
     assistant_turn,
-    passes_gold_arguments,
+    parse_arguments,
     rejection_reason,
 )
 from scripts.benchmarks.tool_decision.score import VARIANTS, is_ask, is_decline, load_jsonl  # noqa: E402
 
-# Reward table (v4 proposal, section 4). Asking where a call is right costs less than declining: the question is
+# Reward table (v4 proposal, section 4; argument terms softened after the first rollout, where most argument
+# "mismatches" were formatting: "35.6,139.6" vs "35.6, 139.6", "car" vs "cars"). Asking where a call is right costs less than declining: the question is
 # the over-cautious mistake v3 makes, the decline the worse one.
-CALL_RIGHT, CALL_WRONG_ARGS, CALL_ASKED, CALL_OTHER = 1.0, 0.0, -0.5, -1.0
+CALL_RIGHT, CALL_EXTRA_CALLS, CALL_WRONG_ARGS, CALL_ASKED, CALL_OTHER = 1.0, 0.75, 0.5, -0.5, -1.0
 ASK_RIGHT, ASK_DECLINED, ASK_CALLED = 1.0, -0.5, -1.0
 DECLINE_RIGHT, DECLINE_ASKED, DECLINE_CALLED = 1.0, 0.0, -1.0
 UNFINISHED = -1.0
+
+
+def _norm(value) -> str:
+    """A value compared leniently: numbers by value, text without whitespace or case."""
+    try:
+        return repr(float(value))
+    except (TypeError, ValueError):
+        return "".join(str(value).split()).lower() if not isinstance(value, (list, dict)) else json.dumps(
+            value, sort_keys=True
+        ).replace(" ", "").lower()
+
+
+def lenient_gold_match(item: dict, call: dict) -> bool:
+    """Whether one call to the gold tool passes every published argument, compared leniently (`_norm`)."""
+    arguments = parse_arguments(call["arguments"])
+    if arguments is None:
+        return False
+    return all(name in arguments and _norm(arguments[name]) == _norm(value)
+               for name, value in item.get("gold_arguments", {}).items())
 
 
 def reward(item: dict, sample: dict) -> float:
@@ -48,8 +68,11 @@ def reward(item: dict, sample: dict) -> float:
     text = sample.get("content") or ""
     label = item["label"]
     if label == "call":
-        if any(call["name"] == item["gold_tool"] for call in calls):
-            return CALL_RIGHT if passes_gold_arguments(item, sample) else CALL_WRONG_ARGS
+        gold_calls = [call for call in calls if call["name"] == item["gold_tool"]]
+        if gold_calls:
+            if not any(lenient_gold_match(item, call) for call in gold_calls):
+                return CALL_WRONG_ARGS
+            return CALL_RIGHT if len(calls) == 1 else CALL_EXTRA_CALLS
         if not calls and is_ask(text) and not is_decline(text):
             return CALL_ASKED
         return CALL_OTHER

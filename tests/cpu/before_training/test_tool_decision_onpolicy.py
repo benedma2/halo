@@ -30,6 +30,8 @@ def answer(sample=1, calls=(), content="", reasoning="thinking", finish="stop", 
 def test_call_rewards():
     r = onpolicy_rows.reward
     assert r(CALL, answer(calls=[("weather", '{"city": "prague"}')])) == onpolicy_rows.CALL_RIGHT
+    assert r(CALL, answer(calls=[("weather", '{"city": " Prague"}')])) == onpolicy_rows.CALL_RIGHT
+    assert r(CALL, answer(calls=[("weather", '{"city": "Prague"}'), ("other", "{}")])) == onpolicy_rows.CALL_EXTRA_CALLS
     assert r(CALL, answer(calls=[("weather", '{"city": "Brno"}')])) == onpolicy_rows.CALL_WRONG_ARGS
     assert r(CALL, answer(content="Which city do you mean?")) == onpolicy_rows.CALL_ASKED
     assert r(CALL, answer(content="I can't do that, no suitable tool.")) == onpolicy_rows.CALL_OTHER

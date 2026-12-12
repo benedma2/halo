@@ -71,6 +71,12 @@ def test_build_keeps_mixed_groups_and_pairs_best_with_worst():
 def test_whitecircle_score_can_split_an_agreeing_group():
     groups = {"c1": [answer(k, calls=[("weather", '{"city": "Prague"}')]) for k in (1, 2)]}
     scores = {("c1", 1): 1.0, ("c1", 2): 0.75}
-    grpo, pairs, _ = onpolicy_rows.build([CALL], groups, scores, 0.3)
+    grpo, pairs, _ = onpolicy_rows.build([CALL], groups, scores, 0.3, decisions_only=False)
     assert grpo[0]["rewards"] == [1.3, 1.225]
     assert pairs == []  # the rule rewards agree, so there is no wrong move to pair
+
+
+def test_argument_only_groups_are_left_out_by_default():
+    groups = {"c1": [answer(1, calls=[("weather", '{"city": "Prague"}')]), answer(2, calls=[("weather", '{"city": "Brno"}')])]}
+    assert onpolicy_rows.build([CALL], groups, None, 0.3)[0] == []
+    assert len(onpolicy_rows.build([CALL], groups, None, 0.3, decisions_only=False)[0]) == 1

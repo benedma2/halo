@@ -85,6 +85,11 @@ def reward(item: dict, sample: dict) -> float:
     return DECLINE_ASKED
 
 
+def decision(r: float) -> str:
+    """The decision a rule reward stands for: every right-tool call (any argument quality) is one decision."""
+    return "right_tool" if r >= CALL_WRONG_ARGS else str(r)
+
+
 def group_samples(paths: list[Path]) -> dict[str, list[dict]]:
     """Every sampled answer by item id, in sample order; answers whose request failed are left out."""
     groups: dict[str, list[dict]] = collections.defaultdict(list)
@@ -134,8 +139,15 @@ def grpo_row(item: dict, samples: list[dict], rewards: list[float]) -> dict:
 
 
 def build(
-    items: list[dict], groups: dict[str, list[dict]], wc_scores: dict[tuple[str, int], float] | None, wc_weight: float
+    items: list[dict],
+    groups: dict[str, list[dict]],
+    wc_scores: dict[tuple[str, int], float] | None,
+    wc_weight: float,
+    decisions_only: bool = True,
 ) -> tuple[list[dict], list[dict], dict]:
+    """With `decisions_only`, a group trains only when its answers make different decisions: groups that differ
+    only in argument details (mostly formatting against ToolACE's gold values) are left out, since a per-group
+    normalized advantage would weigh them like a wrong decision."""
     grpo, pairs = [], []
     stats = {v: {"groups": 0, "mixed": 0, "pairs": 0, "answers": 0, "reward_sum": 0.0} for v in VARIANTS}
     histogram: collections.Counter = collections.Counter()
@@ -157,7 +169,11 @@ def build(
                 else r
                 for k, (s, r) in enumerate(zip(samples, rule))
             ]
-        if len(set(rule)) > 1 or (wc_scores is not None and len(set(total)) > 1):
+        if decisions_only:
+            mixed = len({decision(r) for r in rule}) > 1
+        else:
+            mixed = len(set(rule)) > 1 or (wc_scores is not None and len(set(total)) > 1)
+        if mixed:
             counts["mixed"] += 1
             grpo.append(grpo_row(item, samples, total))
             pair = dpo_pair(item, samples, rule)
@@ -176,6 +192,7 @@ def main() -> None:
     parser.add_argument("--candidates", type=Path, required=True)
     parser.add_argument("--samples", type=Path, nargs="+", required=True, help="modal_vllm_eval.py's sample files")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--all-mixed", action="store_true", help="also train groups that differ only in arguments")
     parser.add_argument("--whitecircle", action="store_true", help="add the White Circle checklist score")
     parser.add_argument("--wc-weight", type=float, default=0.3)
     parser.add_argument("--wc-scope", choices=("mixed", "all"), default="mixed", help="which groups White Circle scores")
@@ -195,12 +212,12 @@ def main() -> None:
             if item_id not in by_id:
                 continue
             rule = [reward(by_id[item_id], s) for s in samples]
-            if args.wc_scope == "all" or len(set(rule)) > 1:
+            if args.wc_scope == "all" or len({decision(r) for r in rule}) > 1:
                 todo += [(by_id[item_id], s) for s in samples]
         cache = args.wc_cache or args.out / "whitecircle_cache.jsonl"
         args.out.mkdir(parents=True, exist_ok=True)
         wc_scores = score_answers(todo, cache, workers=args.wc_workers)
-    grpo, pairs, stats = build(items, groups, wc_scores, args.wc_weight)
+    grpo, pairs, stats = build(items, groups, wc_scores, args.wc_weight, decisions_only=not args.all_mixed)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, rows in (("grpo.jsonl", grpo), ("pairs.jsonl", pairs)):
         (args.out / name).write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))

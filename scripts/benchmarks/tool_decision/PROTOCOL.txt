@@ -11,7 +11,7 @@ Files
   build_test_set.py       builds both files. Standard library only.
   run_api.py              collects a hosted model's responses through an OpenAI-compatible endpoint.
   score.py                scores a responses file. No judge model, no network.
-  results/                responses behind the numbers below.
+  competition/results/tool_decision_api/   responses behind the numbers below (outside this folder).
 
 Source
   NousResearch/hermes-function-calling-v1, file func-calling-singleturn.json, revision
@@ -85,13 +85,13 @@ Baseline
     unwanted calls of 337    129 137 132   58 59 62   100 101 108   39 39 47
   Over the twelve runs 13 responses were cut at max_tokens and 4 were empty. In the first `plain` sample, 24 of the
   30 calls on decline_near_miss name a tool that is not in the list.
-  results/gemma-4-26b-a4b-it.deepinfra.<condition>.<sample>.jsonl
+  competition/results/tool_decision_api/gemma-4-26b-a4b-it.deepinfra.<condition>.<sample>.jsonl
   This is a hosted model: the provider's quantization and tool-call parser are not ours. The figures for a
   submission come from the same weights served locally.
 
 Reproduce
   python scripts/benchmarks/tool_decision/score.py \
-      --responses scripts/benchmarks/tool_decision/results/gemma-4-26b-a4b-it.deepinfra.think.1.jsonl
+      --responses competition/results/tool_decision_api/gemma-4-26b-a4b-it.deepinfra.think.1.jsonl
   HF_TOKEN=... python scripts/benchmarks/tool_decision/run_api.py \
       --model google/gemma-4-26B-A4B-it:deepinfra --out <responses.jsonl> \
       [--system "<policy prompt>"] [--reasoning-effort medium --max-tokens 4096]

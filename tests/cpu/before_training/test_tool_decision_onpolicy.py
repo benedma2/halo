@@ -1,5 +1,7 @@
 """Tool-decision v4 data: the rule reward of a sampled answer, and the groups and pairs built from a model's answers."""
 
+import pytest
+
 from scripts.before_training.tool_decision import onpolicy_rows
 
 CALL = {
@@ -87,3 +89,7 @@ def test_argument_only_groups_are_left_out_by_default():
     }
     assert onpolicy_rows.build([CALL], groups, None, 0.3)[0] == []
     assert len(onpolicy_rows.build([CALL], groups, None, 0.3, decisions_only=False)[0]) == 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

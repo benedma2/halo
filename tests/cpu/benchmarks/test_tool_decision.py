@@ -193,3 +193,7 @@ def test_evaluate_command_and_report_fix_the_run(tmp_path):
     assert (report["adapter"], report["seed"]) == ("org/lora-v4", 2)
     with pytest.raises(KeyError):
         evaluate.report([CALL, ASK], responses[:1], args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -58,7 +58,7 @@ run:
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 38       # measured 33-38 with the adapter, 44-46 for the base model (one H200, model already downloaded). how long the command takes on that hardware
+  minutes: 39       # 39 from an empty HF cache with no token (model download included); 33-38 with the model on disk, 44-46 for the base model (one H200). how long
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -131,7 +131,7 @@ finetune:
   # models that generated the data, each as "<service>: <model>"
   eval_command: "python scripts/benchmarks/tool_decision/evaluate.py --adapter <Hub repo of the adapter> --seed <seed>"      # the base model: the same command without --adapter. ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "scripts/benchmarks/tool_decision/data/test.jsonl"   # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
+  post: "https://x.com/OndrejBastar/status/2132223851329356051"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
 # ------------------------------------------------------------------------------------------------------------
@@ -158,7 +158,7 @@ partner:
 #   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
 #     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
 #     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
-final_review: false
+final_review: true
 # TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
 # submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
 # Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only

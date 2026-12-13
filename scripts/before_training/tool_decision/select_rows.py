@@ -30,7 +30,13 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.benchmarks.tool_decision.build_test_set import is_same_value  # noqa: E402
-from scripts.benchmarks.tool_decision.score import VARIANTS, is_ask, is_decline, load_jsonl, score_response  # noqa: E402
+from scripts.benchmarks.tool_decision.score import (  # noqa: E402
+    VARIANTS,
+    is_ask,
+    is_decline,
+    load_jsonl,
+    score_response,
+)
 
 # A trace that leans on the sampling prompt: the row it would give has no such prompt to lean on.
 PROMPT_REFERENCE = re.compile(

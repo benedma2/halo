@@ -199,3 +199,7 @@ def test_a_question_where_a_refusal_is_right_is_a_wrong_answer_and_a_text_of_no_
     assert select_rows.is_usable_wrong(DECLINE_ITEM, asks, prompted=False)
     assert not select_rows.is_usable_wrong(DECLINE_ITEM, unclear, prompted=False)
     assert not select_rows.is_usable_wrong(CALL_ITEM, right_tool, prompted=False)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

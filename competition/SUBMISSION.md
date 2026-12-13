@@ -10,7 +10,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
 - Best-use tracks: modal
-- Team lead: <!-- TODO: @benedma2 or Ondřej's handle, agree first -->
+- Team lead: @benedma2
 - Branch of the public fork that holds the final code: work
 
 ## What changed and why

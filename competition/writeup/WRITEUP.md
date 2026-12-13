@@ -56,7 +56,9 @@ All numbers use thinking on and no system prompt. Own-set numbers come from the 
 | Held-out: right calls / asks / declines | 94.6% / 65.2% / 19.7% | 87.1% / 79.2% / 55.1% |
 | Held-out: unwanted calls | 781 | **309** |
 
-![Base vs v4 on the gate metrics](figures/1_headline.png)
+The figures below also show the base model with a hand-written policy prompt ("ask if information is missing, decline if no tool fits"). All three models in them come from the vLLM pipeline, so v4's own-set score reads 0.932 there and 0.922 in the table, which uses the reproduction command.
+
+![Base, base with a policy prompt, and v4 on the headline metrics](figures/1_headline.png)
 
 ![Held-out When2Call by expected answer](figures/1b_heldout_by_label.png)
 
@@ -102,7 +104,7 @@ Omit `--adapter` to score the base model. Evaluation needs one GPU, no token, an
 
 ## 8. Team
 
-Team lead: @TODO. Members: Martin Benedikt (@benedma2) and Ondřej Baštař. Coding agents: Hermes Agent instances barmes (claude-opus-5-5) and redbaron (claude-fable-5-2).
+Team lead: @benedma2. Members: Martin Benedikt (@benedma2) and Ondřej Baštař (@basta). Coding agents: Hermes Agent instances barmes (claude-opus-5-5) and redbaron (claude-fable-5-2).
 
 ## 9. Limitations
 

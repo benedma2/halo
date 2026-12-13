@@ -12,6 +12,7 @@ import argparse
 import json
 import random
 from collections import Counter
+from pathlib import Path
 
 
 def balance(rows: list[dict], calls: int, ask_repeats: int, seed: int) -> list[dict]:
@@ -34,7 +35,7 @@ def main() -> None:
     parser.add_argument("--ask-repeats", type=int, default=3)
     parser.add_argument("--seed", type=int, default=20261212)
     args = parser.parse_args()
-    rows = [json.loads(line) for line in open(args.rows, encoding="utf-8")]
+    rows = [json.loads(line) for line in Path(args.rows).read_text(encoding="utf-8").splitlines() if line.strip()]
     out = balance(rows, args.calls, args.ask_repeats, args.seed)
     with open(args.out, "w", encoding="utf-8") as f:
         for r in out:

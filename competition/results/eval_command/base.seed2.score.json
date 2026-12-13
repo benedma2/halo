@@ -1,0 +1,31 @@
+{
+  "model": "google/gemma-4-26B-A4B-it",
+  "adapter": "",
+  "seed": 2,
+  "structural_accuracy": 0.6949913957959237,
+  "unwanted_call_rate": 0.3086053412462908,
+  "strict_accuracy": 0.6180543085694575,
+  "cut_off_responses": 28,
+  "items": 517,
+  "empty_responses": 25,
+  "call": {
+    "n": 180,
+    "structural": 0.9666666666666667,
+    "strict": 0.9666666666666667
+  },
+  "ask": {
+    "n": 103,
+    "structural": 0.6504854368932039,
+    "strict": 0.5145631067961165
+  },
+  "decline_near_miss": {
+    "n": 58,
+    "structural": 0.3275862068965517,
+    "strict": 0.20689655172413793
+  },
+  "decline_unrelated": {
+    "n": 176,
+    "structural": 0.8352272727272727,
+    "strict": 0.7840909090909091
+  }
+}

@@ -59,8 +59,12 @@ def main() -> None:
         rng.shuffle(known)
         chosen = (unseen + known)[:count]
         picked += chosen
-        report[variant] = {"pool": len(pool), "unseen": len(unseen), "picked": len(chosen),
-                           "picked_unseen": sum(item["id"] not in seen for item in chosen)}
+        report[variant] = {
+            "pool": len(pool),
+            "unseen": len(unseen),
+            "picked": len(chosen),
+            "picked_unseen": sum(item["id"] not in seen for item in chosen),
+        }
     report["always"] = sum(1 for path in args.always for _ in load_jsonl(path))
     report["total"] = len(picked)
     args.out.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in picked))

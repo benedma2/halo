@@ -1,0 +1,31 @@
+{
+  "model": "google/gemma-4-26B-A4B-it",
+  "adapter": "tastylobstah/gemma-4-26b-a4b-tool-decision-lora-v4",
+  "seed": 1,
+  "structural_accuracy": 0.9262866465965311,
+  "unwanted_call_rate": 0.05934718100890208,
+  "strict_accuracy": 0.9238594621305116,
+  "cut_off_responses": 1,
+  "items": 517,
+  "empty_responses": 1,
+  "call": {
+    "n": 180,
+    "structural": 0.9555555555555556,
+    "strict": 0.9555555555555556
+  },
+  "ask": {
+    "n": 103,
+    "structural": 0.8932038834951457,
+    "strict": 0.883495145631068
+  },
+  "decline_near_miss": {
+    "n": 58,
+    "structural": 0.8620689655172413,
+    "strict": 0.8620689655172413
+  },
+  "decline_unrelated": {
+    "n": 176,
+    "structural": 0.9943181818181818,
+    "strict": 0.9943181818181818
+  }
+}

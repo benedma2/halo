@@ -34,7 +34,7 @@ partner_tracks: ["modal"]   # DRAFT: shipped v4 uses the rule reward only; White
 title: "Gemma 4 that knows when to call a tool, ask, or decline"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "LoRA fine-tune of Gemma 4 26B-A4B (thinking on) that decides between calling a tool, asking the user for a missing detail, and declining when no listed tool fits. Training rows are the model's own reasoning traces on verified call / ask / decline variants of ToolACE and When2Call items, kept only when they make the right move. Then offline GRPO on the fine-tuned model's own answers (16 per prompt, rule reward, groups rebalanced across call / ask / decline). Without any system prompt it beats the base model with a hand-written policy prompt on our judge-free 517-item test set and on When2Call (also on its 3,352 held-out items), and cuts unwanted tool calls from 32.2% to 6.2%."
+description: "LoRA fine-tune of Gemma 4 26B-A4B (thinking on) that decides between calling a tool, asking the user for a missing detail, and declining when no listed tool fits. Training rows are the model's own reasoning traces on verified call / ask / decline variants of ToolACE and When2Call items, kept only when they make the right move. Then offline GRPO on the fine-tuned model's own answers (16 per prompt, rule reward, groups rebalanced across call / ask / decline). Without any system prompt it beats the base model with a hand-written policy prompt on our judge-free 517-item test set and on When2Call (also on its 3,352 held-out items), and cuts unwanted tool calls from 31.6% to 6.6%."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # DRAFT TODO: the one-command local eval (no API key), e.g. bash competition/eval/run.sh; blocker. ONE command that reproduces your result
+  command: "python scripts/benchmarks/tool_decision/evaluate.py --adapter tastylobstah/gemma-4-26b-a4b-tool-decision-lora-v4 --seed 0"       # scores our adapter; without --adapter it scores the base model. ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  minutes: 38       # measured 33-38 with the adapter, 44-46 for the base model (one H200, model already downloaded). how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -70,26 +70,30 @@ run:
 result:
   metric: "tool-decision structural accuracy, mean over call / ask / decline_near_miss / decline_unrelated"  # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "fraction"
-  baseline: 0.693   # base model, same vLLM eval, 3 seeds. headline number WITHOUT your change (base commit, or the base model)
-  value: 0.932      # v4 (v4-grpo-bal step 189), 3 seeds. the same WITH it
+  baseline: 0.697   # base model, run.command without --adapter, seeds 0-2 (0.701, 0.695, 0.695). headline number WITHOUT your change (base commit, or the base model)
+  value: 0.922      # v4 (v4-grpo-bal step 189), run.command, seeds 0-2 (0.923, 0.926, 0.916). the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: 0           # samples use seeds 0, 1, 2
-  conditions: "thinking on, no system prompt, temperature 1.0, top_p 0.95, top_k 64, max 4096 new tokens, vLLM 0.32.0 with Halo's gemma4 chat template and tool/reasoning parsers, one H200; 517 frozen items (scripts/benchmarks/tool_decision/data/test.jsonl)"    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "run.command in the Halo 1.3.0 image on one H200: plain transformers, bf16, thinking on, no system prompt, temperature 1.0, top_p 0.95, top_k 64, at most 2048 new tokens, batch size 128, Halo's gemma4 chat template; 517 frozen items (scripts/benchmarks/tool_decision/data/test.jsonl). Points marked vLLM come from a second pipeline (vLLM 0.32.0, at most 4096 new tokens, 3 seeds unless stated)."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points:          # all from the same vLLM eval; value = v4 (v4-grpo-bal step 189)
-    - {label: "own set, structural accuracy (base without prompt)", baseline: 0.693, value: 0.932}
-    - {label: "own set, structural accuracy (base WITH policy prompt)", baseline: 0.881, value: 0.932}
-    - {label: "own set, unwanted tool calls (lower is better)", baseline: 0.322, value: 0.062}
-    - {label: "When2Call 300, accuracy (gpt-oss-120b judge)", baseline: 0.623, value: 0.741}
-    - {label: "When2Call 300, right tool calls of 100 (base without prompt)", baseline: 95.7, value: 83.7}
-    - {label: "When2Call 300, right asks of 100", baseline: 73.3, value: 81.7}
-    - {label: "When2Call 300, right declines of 100", baseline: 18.0, value: 57.0}
-    - {label: "When2Call held-out 3,352 items, accuracy (1 seed)", baseline: 0.595, value: 0.734}
-    - {label: "own set, structural accuracy, v3 (SFT only) as baseline", baseline: 0.906, value: 0.932}
-    - {label: "When2Call held-out 3,352 items, accuracy, v3 (SFT only) as baseline", baseline: 0.723, value: 0.734}
+  points:          # value = v4 (v4-grpo-bal step 189)
+    - {label: "own set, structural accuracy, run.command (base without prompt)", baseline: 0.697, value: 0.922}
+    - {label: "own set, unwanted tool calls, run.command (lower is better)", baseline: 0.316, value: 0.066}
+    - {label: "own set, strict accuracy, run.command", baseline: 0.622, value: 0.916}
+    - {label: "own set, call items right, run.command", baseline: 0.967, value: 0.959}
+    - {label: "own set, structural accuracy, vLLM (base without prompt)", baseline: 0.693, value: 0.932}
+    - {label: "own set, structural accuracy, vLLM (base WITH policy prompt)", baseline: 0.881, value: 0.932}
+    - {label: "own set, unwanted tool calls, vLLM (lower is better)", baseline: 0.322, value: 0.062}
+    - {label: "When2Call 300, accuracy (gpt-oss-120b judge), vLLM", baseline: 0.623, value: 0.741}
+    - {label: "When2Call 300, right tool calls of 100 (base without prompt), vLLM", baseline: 95.7, value: 83.7}
+    - {label: "When2Call 300, right asks of 100, vLLM", baseline: 73.3, value: 81.7}
+    - {label: "When2Call 300, right declines of 100, vLLM", baseline: 18.0, value: 57.0}
+    - {label: "When2Call held-out 3,352 items, accuracy (1 seed), vLLM", baseline: 0.595, value: 0.734}
+    - {label: "own set, structural accuracy, vLLM, v3 (SFT only) as baseline", baseline: 0.906, value: 0.932}
+    - {label: "When2Call held-out 3,352 items, accuracy, vLLM, v3 (SFT only) as baseline", baseline: 0.723, value: 0.734}
   # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
@@ -125,7 +129,7 @@ finetune:
     - "HF router: deepseek-ai/DeepSeek-V3.2"
     - "Modal vLLM: google/gemma-4-26B-A4B-it + our v3 adapter (GRPO rollouts)"
   # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # DRAFT TODO: same as run.command. ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_command: "python scripts/benchmarks/tool_decision/evaluate.py --adapter <Hub repo of the adapter> --seed <seed>"      # the base model: the same command without --adapter. ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "scripts/benchmarks/tool_decision/data/test.jsonl"   # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
@@ -175,10 +179,10 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents:            # DRAFT: confirm redbaron's model with Martin
+artifacts: ["competition/results/eval_command"]       # paths with logs, traces or profiles
+agents:
   - {name: "Hermes Agent (barmes)", model: "claude-opus-5-5"}
-  - {name: "Hermes Agent (redbaron)", model: "TODO"}
+  - {name: "Hermes Agent (redbaron)", model: "claude-fable-5-2"}
   # coding agents used: - {name: "Claude Code", model: "..."}
 notes: ""           # free form: anything else the judges should know
 limitations: "Fewer right tool calls on When2Call (83.7/100 vs 95.7 for the base model): the model sometimes asks for a detail it could infer or that is optional; the base model with the policy prompt alone loses the same calls. Declining on When2Call is still the weakest label (57/100). The GRPO group mix and checkpoint were chosen on the two test sets; the 3,352 held-out When2Call items were not used for any choice. BFCL not run. Measured on one model size, single-turn requests only, thinking on; thinking-off numbers are not reported here. When2Call scores depend on an LLM judge (gpt-oss-120b)."     # free form: where it does not help, what it costs, what you did not test

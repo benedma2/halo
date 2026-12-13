@@ -31,7 +31,9 @@ def test_call_rewards():
     r = onpolicy_rows.reward
     assert r(CALL, answer(calls=[("weather", '{"city": "prague"}')])) == onpolicy_rows.CALL_RIGHT
     assert r(CALL, answer(calls=[("weather", '{"city": " Prague"}')])) == onpolicy_rows.CALL_RIGHT
-    assert r(CALL, answer(calls=[("weather", '{"city": "Prague"}'), ("other", "{}")])) == onpolicy_rows.CALL_EXTRA_CALLS
+    assert (
+        r(CALL, answer(calls=[("weather", '{"city": "Prague"}'), ("other", "{}")])) == onpolicy_rows.CALL_EXTRA_CALLS
+    )
     assert r(CALL, answer(calls=[("weather", '{"city": "Brno"}')])) == onpolicy_rows.CALL_WRONG_ARGS
     assert r(CALL, answer(content="Which city do you mean?")) == onpolicy_rows.CALL_ASKED
     assert r(CALL, answer(content="I can't do that, no suitable tool.")) == onpolicy_rows.CALL_OTHER
@@ -77,6 +79,11 @@ def test_whitecircle_score_can_split_an_agreeing_group():
 
 
 def test_argument_only_groups_are_left_out_by_default():
-    groups = {"c1": [answer(1, calls=[("weather", '{"city": "Prague"}')]), answer(2, calls=[("weather", '{"city": "Brno"}')])]}
+    groups = {
+        "c1": [
+            answer(1, calls=[("weather", '{"city": "Prague"}')]),
+            answer(2, calls=[("weather", '{"city": "Brno"}')]),
+        ]
+    }
     assert onpolicy_rows.build([CALL], groups, None, 0.3)[0] == []
     assert len(onpolicy_rows.build([CALL], groups, None, 0.3, decisions_only=False)[0]) == 1

@@ -46,9 +46,11 @@ def _norm(value) -> str:
     try:
         return repr(float(value))
     except (TypeError, ValueError):
-        return "".join(str(value).split()).lower() if not isinstance(value, (list, dict)) else json.dumps(
-            value, sort_keys=True
-        ).replace(" ", "").lower()
+        return (
+            "".join(str(value).split()).lower()
+            if not isinstance(value, (list, dict))
+            else json.dumps(value, sort_keys=True).replace(" ", "").lower()
+        )
 
 
 def lenient_gold_match(item: dict, call: dict) -> bool:
@@ -56,8 +58,10 @@ def lenient_gold_match(item: dict, call: dict) -> bool:
     arguments = parse_arguments(call["arguments"])
     if arguments is None:
         return False
-    return all(name in arguments and _norm(arguments[name]) == _norm(value)
-               for name, value in item.get("gold_arguments", {}).items())
+    return all(
+        name in arguments and _norm(arguments[name]) == _norm(value)
+        for name, value in item.get("gold_arguments", {}).items()
+    )
 
 
 def reward(item: dict, sample: dict) -> float:
@@ -110,9 +114,16 @@ def dpo_pair(item: dict, samples: list[dict], rewards: list[float]) -> dict | No
     """select_rows.py's row with `rejected`: a kept best answer against the worst complete one, or None."""
     best = max(rewards)
     chosen = next(
-        (s for s, r in zip(samples, rewards) if r == best and r > 0 and rejection_reason(item, s) is None), None
+        (
+            s
+            for s, r in zip(samples, rewards, strict=True)
+            if r == best and r > 0 and rejection_reason(item, s) is None
+        ),
+        None,
     )
-    worst = sorted((r, i) for i, (s, r) in enumerate(zip(samples, rewards)) if is_complete(s) and r < best)
+    worst = sorted(
+        (r, i) for i, (s, r) in enumerate(zip(samples, rewards, strict=True)) if is_complete(s) and r < best
+    )
     if chosen is None or not worst:
         return None
     return {
@@ -167,7 +178,7 @@ def build(
                 r + wc_weight * wc_scores[(item["id"], s.get("sample", k))]
                 if (item["id"], s.get("sample", k)) in wc_scores
                 else r
-                for k, (s, r) in enumerate(zip(samples, rule))
+                for k, (s, r) in enumerate(zip(samples, rule, strict=True))
             ]
         if decisions_only:
             mixed = len({decision(r) for r in rule}) > 1
@@ -195,7 +206,9 @@ def main() -> None:
     parser.add_argument("--all-mixed", action="store_true", help="also train groups that differ only in arguments")
     parser.add_argument("--whitecircle", action="store_true", help="add the White Circle checklist score")
     parser.add_argument("--wc-weight", type=float, default=0.3)
-    parser.add_argument("--wc-scope", choices=("mixed", "all"), default="mixed", help="which groups White Circle scores")
+    parser.add_argument(
+        "--wc-scope", choices=("mixed", "all"), default="mixed", help="which groups White Circle scores"
+    )
     parser.add_argument("--wc-cache", type=Path, help="jsonl cache of White Circle verdicts (resumable)")
     parser.add_argument("--wc-workers", type=int, default=2, help="parallel requests; 8 hits the API's rate limit")
     args = parser.parse_args()

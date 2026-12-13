@@ -2,8 +2,6 @@
 
 <!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
 update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-<!-- DRAFT (barmes, 2026-12-12): v4 numbers, base rerun through the same vLLM eval. Pending: Martin's go on v4;
-the reproduce command is a TODO until the no-API-key eval exists. -->
 
 ## Track
 
@@ -27,39 +25,44 @@ We post-trained Gemma 4 26B-A4B with thinking on, using an attention-only LoRA o
 
 **GRPO stage.** The SFT model answers 4,249 training cases it never trained on, 16 times each. A rule reward scores every answer (right decision and arguments 1, right tool with wrong arguments 0.5, asking when it should have called -0.5, other wrong decisions -1). Only the 607 cases whose answers disagree on the decision train anything. Call cases were half of them and pulled the model toward calling, so we cut them to 160 and repeated the 62 ask cases three times. One epoch of offline GRPO, step 189 of 548.
 
-**Result.** Without any system prompt, the model beats the base model with a hand-written policy prompt. Unwanted tool calls fall from 32.2% to 6.2%.
+**Result.** Without any system prompt, the model beats the base model with a hand-written policy prompt. Unwanted tool calls fall from 31.6% to 6.6%.
 
 ## Result
 
-**Headline:** structural accuracy on our frozen, judge-free 517-item test set goes from 0.693 (base) to 0.932 (ours). Structural accuracy is the mean over the call, ask and the two decline variants.
+**Headline:** structural accuracy on our frozen, judge-free 517-item test set goes from 0.697 (base) to 0.922 (ours), measured with the reproduce command below. Structural accuracy is the mean over the call, ask and the two decline variants.
 
 **Conditions:**
 
+- the reproduce command in the Halo 1.3.0 image on one H200: plain transformers, bf16
 - thinking on, no system prompt
-- temperature 1.0, top_p 0.95, top_k 64, at most 4,096 new tokens
-- vLLM 0.32.0 on one H200
+- temperature 1.0, top_p 0.95, top_k 64, at most 2,048 new tokens, batch size 128
 - 3 seeds (0–2)
+- points marked vLLM come from a second pipeline: vLLM 0.32.0, at most 4,096 new tokens, 3 seeds unless stated
 
 **Per point (base → ours):**
 
-- Own set, structural accuracy, base without prompt: 0.693 → 0.932
-- Own set, structural accuracy, base with the policy prompt: 0.881 → 0.932
-- Own set, unwanted tool calls (lower is better): 0.322 → 0.062
-- When2Call 300, accuracy (gpt-oss-120b judge): 0.623 → 0.741
-- When2Call 300, right asks out of 100: 73.3 → 81.7
-- When2Call 300, right declines out of 100: 18.0 → 57.0
-- When2Call held-out 3,352 items, accuracy (1 seed): 0.595 → 0.734
-- **Regression.** When2Call 300, right tool calls out of 100: 95.7 → 83.7. The model sometimes asks for a detail it could infer.
+- Own set, structural accuracy, reproduce command: 0.697 → 0.922
+- Own set, unwanted tool calls, reproduce command (lower is better): 0.316 → 0.066
+- Own set, strict accuracy, reproduce command: 0.622 → 0.916
+- Own set, call items right, reproduce command: 0.967 → 0.959
+- Own set, structural accuracy, vLLM, base without prompt: 0.693 → 0.932
+- Own set, structural accuracy, vLLM, base with the policy prompt: 0.881 → 0.932
+- Own set, unwanted tool calls, vLLM (lower is better): 0.322 → 0.062
+- When2Call 300, accuracy (gpt-oss-120b judge), vLLM: 0.623 → 0.741
+- When2Call 300, right asks out of 100, vLLM: 73.3 → 81.7
+- When2Call 300, right declines out of 100, vLLM: 18.0 → 57.0
+- When2Call held-out 3,352 items, accuracy (1 seed), vLLM: 0.595 → 0.734
+- **Regression.** When2Call 300, right tool calls out of 100, vLLM: 95.7 → 83.7. The model sometimes asks for a detail it could infer.
 
-**What the GRPO stage adds (SFT only → ours):** own set 0.906 → 0.932; When2Call held-out 0.723 → 0.734.
+**What the GRPO stage adds (SFT only → ours, vLLM):** own set 0.906 → 0.932; When2Call held-out 0.723 → 0.734.
 
 ## How to reproduce
 
 ```bash
-# TODO: the one command from run.command in submission.yaml (local, no API key)
+python scripts/benchmarks/tool_decision/evaluate.py --adapter tastylobstah/gemma-4-26b-a4b-tool-decision-lora-v4 --seed 0
 ```
 
-The fine-tune needs one H200 (other GPUs untested). TODO: the eval's runtime in minutes.
+The same command without `--adapter` scores the base model. It needs one GPU and no token, uses no judge model, and writes its answers and score outside the checkout. On one H200 it takes 33–38 minutes with the adapter and 44–46 minutes for the base model. Other GPUs are untested. The six score files of our runs are in `competition/results/eval_command/`.
 
 ## What it builds on
 

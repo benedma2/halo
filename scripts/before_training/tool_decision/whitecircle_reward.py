@@ -107,7 +107,9 @@ def check(wc, client, item: dict, sample: dict, checklist: list[str]) -> dict:
     ]
     own = []
     if (sample.get("content") or "").strip():
-        events.append(wc.Event(type="message", role="assistant", content=sample["content"], event_id=f"e{len(events)}"))
+        events.append(
+            wc.Event(type="message", role="assistant", content=sample["content"], event_id=f"e{len(events)}")
+        )
         own.append(events[-1].event_id)
     for k, call in enumerate(sample.get("tool_calls") or []):
         events.append(
@@ -130,7 +132,7 @@ def check(wc, client, item: dict, sample: dict, checklist: list[str]) -> dict:
         time.sleep(5 * (attempt + 1))
     else:
         raise RuntimeError("rate limited")
-    hit = {policy: False for policy in checklist}
+    hit = dict.fromkeys(checklist, False)
     seen = set()
     for r in result.results:
         if r.event_id not in own:

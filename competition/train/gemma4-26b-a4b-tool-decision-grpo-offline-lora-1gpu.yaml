@@ -1,0 +1,67 @@
+# Tool-decision v4 — offline GRPO on the v3 model's own answers, Gemma-4 26B-A4B, attention-only LoRA (r=64), one GPU.
+# Rows: onpolicy_rows.py's grpo.jsonl (one row per prompt whose 8 sampled answers got different rule rewards),
+# uploaded by `modal_train.py::grpo`. The run starts from the v3 adapter through modal_train.py::warm_start (a copy of
+# v3's checkpoint with its trainer state reset), passed as --resume_from_checkpoint by the launcher.
+# Keys from examples/grpo/offline/gemma4/offline-grpo-gemma4-26b-a4b-gsm8k.yaml (EP=8, full fine-tune) and the
+# one-GPU LoRA layout of the DPO config beside this file. Learning rate, kl_beta and lengths are first guesses.
+# Launch: modal run competition/train/modal_train.py::grpo --rows <out>/grpo.jsonl --warm-start <warm-start dir>
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none            # Gemma 4 has no aux-loss term and no bias-update support
+attn_implementation: sdpa      # the only viable backend for Gemma 4
+# --- Parallelism ---
+expert_parallel_size: 1        # one GPU, experts not split
+# --- Dataset (the launcher writes it to the volume) ---
+dataset: /mnt/halo/data/tool-decision/grpo.jsonl
+test_size: 0.05
+tools_field: tools
+# Renders a turn's reasoning_content as the thought channel, which the hub template leaves out; thinking is on.
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+# --- Offline GRPO ---
+loss_type: dapo                # token mean over the step's rows, each weighted 1/group_size
+advantage_method: quantile_norm   # ranks the group's rewards: our rewards are a few discrete levels
+drop_degenerate_groups: true   # onpolicy_rows.py writes mixed groups only; this guards the rest
+kl_beta: 0.0                   # PEFT reference = adapter-free BASE, not v3 (smoke: v3-vs-base KL 0.15-0.2 at lr 0), so a KL term would pull v4 back toward the over-calling base; low lr + 1 epoch instead
+initial_min_log_prob: -0.5     # floor on negative-advantage log-probs, scheduled to min_log_prob
+use_chunked_grpo_logprobs: true   # Gemma 4's ~262k vocabulary: no [B, T, V] logits tensor
+# --- LoRA (attention projections of the language model only, as v3) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16   # 16 groups (rows) per optimizer step
+num_train_epochs: 1.0
+learning_rate: 5.0e-06
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 5
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true          # a MoE runs reentrant gradient checkpointing
+# --- Sequence lengths (modal_vllm_eval.py samples at most 4096 tokens; prompts carry the tool list) ---
+max_prompt_length: 3072
+max_completion_length: 4352
+# --- Output ---
+output_dir: checkpoints/tool-decision-grpo-offline-gemma4-26b-a4b-lora-1gpu
+save_strategy: steps
+save_steps: 50
+save_only_model: true
+eval_strategy: steps
+eval_steps: 50
+generate_eval_examples: false   # the vLLM eval measures the model; generation here only costs time
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: wandb
+remove_unused_columns: false
+dataloader_drop_last: true

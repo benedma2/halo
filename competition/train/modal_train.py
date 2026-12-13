@@ -3,6 +3,12 @@
     modal run competition/train/modal_train.py::main --rows <rows.jsonl> [--run-name <name>] [--max-steps 2]
     modal run competition/train/modal_train.py::dpo --rows <rows.jsonl> [--run-name <name>] [--max-steps 5] \
         [--overrides "--learning_rate=5e-6 --resume_from_checkpoint={checkpoints}/<run>/checkpoint-N"]
+    modal run competition/train/modal_train.py::warm_start --source <run>/checkpoint-N --target <name>
+    modal run competition/train/modal_train.py::grpo --rows <grpo.jsonl> --warm-start <name> [--max-steps 10]
+
+`warm_start` copies a finished run's adapter checkpoint into a fresh folder with its trainer state reset (step 0,
+no optimizer, scheduler or RNG state), so a new run resumed from it starts from those adapter weights with its own
+schedule. `grpo` is the offline GRPO run on onpolicy_rows.py's groups (the v4 plan), from such a warm start.
 
 `main` is the SFT run. `dpo` is the preference run: it takes the rows that carry a `rejected` answer and trains
 the pair with the DPO config beside this file.
@@ -27,6 +33,11 @@ import modal
 TRAIN_DIR = Path(__file__).parent
 CONFIG = "gemma4-26b-a4b-tool-decision-lora-1gpu.yaml"
 DPO_CONFIG = "gemma4-26b-a4b-tool-decision-dpo-lora-1gpu.yaml"
+GRPO_CONFIG = "gemma4-26b-a4b-tool-decision-grpo-offline-lora-1gpu.yaml"
+GRPO_PATH = "data/tool-decision/grpo.jsonl"
+# Files of a Trainer checkpoint that carry the old run's optimization state rather than its weights.
+RUN_STATE = ("optimizer.pt", "scheduler.pt", "scaler.pt")
+RUN_STATE_PREFIXES = ("rng_state", "optimizer", "global_step")
 REMOTE_DIR = "/train"
 MOUNT = Path("/mnt/halo")
 DATA_PATH = "data/tool-decision/train.jsonl"  # under the volume; the config's `dataset` names it under MOUNT
@@ -101,6 +112,17 @@ def pair_row(row: dict) -> dict:
         "prompt": dataset_messages(row["messages"][:-1]),
         "chosen": dataset_messages(row["messages"][-1:]),
         "rejected": dataset_messages([row["rejected"]]),
+        "tools": json.dumps(row["tools"], ensure_ascii=False),
+    }
+
+
+def grpo_row(row: dict) -> dict:
+    """One onpolicy_rows.py group as the offline GRPO dataset file holds it: prompt, completions, rewards, tools."""
+    return {
+        "id": row["id"],
+        "prompt": dataset_messages(row["prompt"]),
+        "completions": [dataset_messages(completion) for completion in row["completions"]],
+        "rewards": [float(r) for r in row["rewards"]],
         "tools": json.dumps(row["tools"], ensure_ascii=False),
     }
 
@@ -199,6 +221,67 @@ def main(rows: str, run_name: str = "tool-decision-gemma4-26b-a4b-lora-1gpu", ma
     lines = [dataset_row(row) for row in read_rows(rows)]
     upload(lines, Path(rows).with_name("train.dataset.jsonl"), DATA_PATH)
     report(train.remote(run_name=run_name, max_steps=max_steps))
+
+
+@app.function(image=image, volumes={str(MOUNT): volume}, timeout=1800)
+def copy_warm_start(source: str, target: str) -> dict:
+    """Copies checkpoints/<source> to checkpoints/<target>/checkpoint-0 without the old run's optimization state."""
+    import shutil  # noqa: PLC0415
+
+    src = MOUNT / "checkpoints" / source
+    dst = MOUNT / "checkpoints" / target / "checkpoint-0"
+    if not (src / "adapter_model.safetensors").is_file() and not any(src.rglob("adapter_model.safetensors")):
+        raise SystemExit(f"{src} holds no adapter_model.safetensors")
+    if dst.exists():
+        shutil.rmtree(dst)
+    skipped = []
+
+    def ignore(folder, names):
+        drop = [n for n in names if n in RUN_STATE or n.startswith(RUN_STATE_PREFIXES)]
+        skipped.extend(str(Path(folder, n).relative_to(src)) for n in drop)
+        return drop
+
+    shutil.copytree(src, dst, ignore=ignore)
+    state_path = dst / "trainer_state.json"
+    if state_path.is_file():
+        state = json.loads(state_path.read_text())
+        state.update(
+            global_step=0, epoch=0.0, log_history=[], best_metric=None, best_model_checkpoint=None, max_steps=0
+        )
+        state_path.write_text(json.dumps(state, indent=2))
+    volume.commit()
+    return {
+        "warm_start": str(dst),
+        "files": sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file()),
+        "skipped": skipped,
+    }
+
+
+@app.local_entrypoint()
+def warm_start(source: str, target: str) -> None:
+    result = copy_warm_start.remote(source, target)
+    sys.stdout.write(json.dumps(result, indent=1) + "\n")
+
+
+@app.local_entrypoint()
+def grpo(
+    rows: str,
+    warm_start: str,
+    run_name: str = "tool-decision-grpo-offline-gemma4-26b-a4b-lora-1gpu",
+    max_steps: int = 0,
+    overrides: str = "",
+) -> None:
+    """Offline GRPO from `warm_start` (a warm_start target name); check in the log that training starts at step 1
+    with the warmup learning rate, i.e. that the reset trainer state was taken."""
+    groups = [grpo_row(row) for row in read_rows(rows)]
+    if not groups:
+        raise SystemExit(f"{rows} holds no group")
+    upload(groups, Path(rows).with_name("grpo.dataset.jsonl"), GRPO_PATH)
+    fields = [f"--resume_from_checkpoint={{checkpoints}}/{warm_start}/checkpoint-0", *overrides.split()]
+    result = train.remote(
+        run_name=run_name, max_steps=max_steps, method="grpo/offline", config=GRPO_CONFIG, overrides=fields
+    )
+    report(result)
 
 
 @app.local_entrypoint()

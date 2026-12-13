@@ -86,4 +86,4 @@ The same command without `--adapter` scores the base model. It needs one GPU and
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @benedma2, 2026-12-02
-- <!-- TODO: Ondřej's acknowledgment line, once he has read the Terms and the README -->
+- Rules read and accepted by: @basta, 2026-12-13

@@ -28,13 +28,13 @@ track: "ft-gemma"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal"]   # DRAFT: shipped v4 uses the rule reward only; White Circle scored rollouts for a GRPO candidate that was not shipped (decide whether that is enough for its track)
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Gemma 4 that knows when to call a tool, ask, or decline"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "LoRA fine-tune of Gemma 4 26B-A4B (thinking on) that decides between calling a tool, asking the user for a missing detail, and declining when no listed tool fits. Training rows are the model's own reasoning traces on verified call / ask / decline variants of ToolACE and When2Call items, kept only when they make the right move. Then offline GRPO on the fine-tuned model's own answers (16 per prompt, rule reward, groups rebalanced across call / ask / decline). Without any system prompt it beats the base model with a hand-written policy prompt on our judge-free 517-item test set and on When2Call (also on its 3,352 held-out items), and cuts unwanted tool calls from 32.2% to 6.2%."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,10 +54,10 @@ base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
+  command: ""       # DRAFT TODO: the one-command local eval (no API key), e.g. bash competition/eval/run.sh; blocker. ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  hardware: "H200"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
@@ -68,18 +68,29 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "tool-decision structural accuracy, mean over call / ask / decline_near_miss / decline_unrelated"  # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "fraction"
+  baseline: 0.693   # base model, same vLLM eval, 3 seeds. headline number WITHOUT your change (base commit, or the base model)
+  value: 0.932      # v4 (v4-grpo-bal step 189), 3 seeds. the same WITH it
+  repeats: 3     # how many times you measured each side. At least 3.
+  seed: 0           # samples use seeds 0, 1, 2
+  conditions: "thinking on, no system prompt, temperature 1.0, top_p 0.95, top_k 64, max 4096 new tokens, vLLM 0.32.0 with Halo's gemma4 chat template and tool/reasoning parsers, one H200; 517 frozen items (scripts/benchmarks/tool_decision/data/test.jsonl)"    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:          # all from the same vLLM eval; value = v4 (v4-grpo-bal step 189)
+    - {label: "own set, structural accuracy (base without prompt)", baseline: 0.693, value: 0.932}
+    - {label: "own set, structural accuracy (base WITH policy prompt)", baseline: 0.881, value: 0.932}
+    - {label: "own set, unwanted tool calls (lower is better)", baseline: 0.322, value: 0.062}
+    - {label: "When2Call 300, accuracy (gpt-oss-120b judge)", baseline: 0.623, value: 0.741}
+    - {label: "When2Call 300, right tool calls of 100 (base without prompt)", baseline: 95.7, value: 83.7}
+    - {label: "When2Call 300, right asks of 100", baseline: 73.3, value: 81.7}
+    - {label: "When2Call 300, right declines of 100", baseline: 18.0, value: 57.0}
+    - {label: "When2Call held-out 3,352 items, accuracy (1 seed)", baseline: 0.595, value: 0.734}
+    - {label: "own set, structural accuracy, v3 (SFT only) as baseline", baseline: 0.906, value: 0.932}
+    - {label: "When2Call held-out 3,352 items, accuracy, v3 (SFT only) as baseline", baseline: 0.723, value: 0.734}
+  # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -102,15 +113,20 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "tastylobstah/gemma-4-26b-a4b-tool-decision-lora-v4"   # DRAFT: private now, make public. HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  recipe: "competition/train/gemma4-26b-a4b-tool-decision-grpo-offline-lora-1gpu.yaml"   # path of the Halo config you trained with (SFT stage: competition/train/gemma4-26b-a4b-tool-decision-lora-1gpu.yaml)
+  command: "modal run competition/train/modal_train.py::grpo --rows <rows_bal/grpo.jsonl> --warm-start v3-warm --run-name v4-grpo-bal"   # DRAFT: SFT stage was modal_train.py::main --run-name tool-decision-v3-toolace-w2c (check with Martin); full chain in competition/train/V4.md. the training command you ran. Its seed goes in result.seed.
+  dataset: "tastylobstah/halo-tool-decision-workdata"   # DRAFT TODO: upload v3 rows AND v4 GRPO rows (rows_bal/grpo.jsonl, rollouts) there, public. where your FULL training dataset is, on HuggingFace
+  dataset_code: "scripts/before_training/tool_decision/"   # path of the code that generated it
+  generated_with:      # models that generated the data
+    - "DeepInfra (HF router): google/gemma-4-26B-A4B-it"
+    - "HF router: openai/gpt-oss-120b"
+    - "HF router: deepseek-ai/DeepSeek-V3.2"
+    - "Modal vLLM: google/gemma-4-26B-A4B-it + our v3 adapter (GRPO rollouts)"
+  # models that generated the data, each as "<service>: <model>"
+  eval_command: ""      # DRAFT TODO: same as run.command. ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "scripts/benchmarks/tool_decision/data/test.jsonl"   # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -149,16 +165,23 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on:          # anyone else's published work you reused
+  - "Team-ACE/ToolACE (training items, revision 6bda777c)"
+  - "nvidia/When2Call (train_pref items for training; 300-item test subset for evaluation)"
+  - "NousResearch/hermes-function-calling-v1 (source of our test set only, never trained on)"
+  # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
+agents:            # DRAFT: confirm redbaron's model with Martin
+  - {name: "Hermes Agent (barmes)", model: "claude-opus-5-5"}
+  - {name: "Hermes Agent (redbaron)", model: "TODO"}
+  # coding agents used: - {name: "Claude Code", model: "..."}
 notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+limitations: "Fewer right tool calls on When2Call (83.7/100 vs 95.7 for the base model): the model sometimes asks for a detail it could infer or that is optional; the base model with the policy prompt alone loses the same calls. Declining on When2Call is still the weakest label (57/100). The GRPO group mix and checkpoint were chosen on the two test sets; the 3,352 held-out When2Call items were not used for any choice. BFCL not run. Measured on one model size, single-turn requests only, thinking on; thinking-off numbers are not reported here. When2Call scores depend on an LLM judge (gpt-oss-120b)."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
